@@ -1,4 +1,5 @@
-# Preserve the immutable ML release bytes and its SHA-256 manifest.
+# Preserve the hosted ML files and the original standalone release inputs.
+evidence/history/ml-v1.0.0/** -text
 docs/ml/** -text
 docs/ml/*.pdf binary
 # Preserve the historical snapshot and its byte-level manifest.

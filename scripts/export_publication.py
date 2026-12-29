@@ -14,11 +14,12 @@ from wui.publication import prepare, select_run
 from wui.publication_site import read_file
 
 
-def destination(path, repository, workspace, *, existing=False):
+def destination(path, repository, workspace=None, *, existing=False):
     if path.is_symlink() or path.is_junction():
         raise ValueError("A review directory cannot be a link")
     target = path.resolve()
-    if any(target.is_relative_to(root) or root.is_relative_to(target) for root in (repository, workspace)):
+    roots = (repository, workspace) if workspace else (repository,)
+    if any(target.is_relative_to(root) or root.is_relative_to(target) for root in roots):
         raise ValueError("Use a review directory outside the repository and data workspace")
     if existing:
         if not target.is_dir():

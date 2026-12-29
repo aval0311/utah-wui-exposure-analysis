@@ -1,11 +1,17 @@
-# Publication handoff
+# Reviewing an ML presentation release
 
-This folder is the standalone ML entry point. Its HTML can be opened locally or served as static files. Nothing in this assembly step publishes content, changes the baseline repository, or modifies a remote branch.
+The [hosted case study](https://aval0311.github.io/utah-wui-exposure-analysis/ml/) and the [standalone release](https://github.com/aval0311/utah-wui-exposure-analysis/releases/tag/ml-v1.0.0) share the same saved analysis. Each has its own HTML page and file inventory.
 
-For an eventual portfolio release, place the complete folder under a separate ML path, retain all relative paths, and link to its `index.html` and `README.md`. Keep the baseline notebook, inputs, existing dashboard and analytical outputs intact. Review the deployed links after upload; no hosted deployment is part of the local validation.
+## Prepare a review
 
-Suggested entry text: **ML v1 development case study** — annual recorded wildfire occurrence with spatial and temporal validation, probability calibration, ranking trade-offs and a clipped-area audit; development 2001–2021.
+1. Use the [reproduction guide](REPRODUCIBILITY.md) to build both targets outside the checkout. Keep the versioned ZIP, tag and historical checksums unchanged.
+2. Run `python -B -m unittest discover -s tests -p "test*publication*.py" -v` from the repository root. The tests include missing or altered inputs, incorrect targets and repeated builds.
+3. Verify each stage with `--verify-stage`. Inspect all nine maps, captions, tables, downloads and keyboard navigation. On the hosted copy, check the project summary, release reference and navigation to the dashboard, timeline and forecasting study.
+4. Review the proposed source and output differences on a branch. A failed checksum needs investigation. The builder has no option to rewrite its reference manifests. Any intentional hosted change requires a separate review of the affected files and their recorded sizes and hashes.
+5. Keep the review folders outside Git. After approval, publish only the reviewed changes through the repository's normal review process. Check the deployed site separately.
 
-The publication copy adds no fitted models or later-period predictions. `release_manifest.json` identifies every distributed file; `data/source_provenance.json` records unchanged source-image and table hashes and documents transformed prose and metadata. Retain the ZIP checksum alongside the release download. The accompanying project citation gives author, title, version and date without inventing a DOI or claiming a hosted release already exists.
+## Build inputs
 
-The next action is review and publication of this assembled copy. Model retraining and final-test evaluation are separate decisions and are not part of publication.
+The repository builder uses the shared renderer in `scripts/ml_presentation/render.py`. For the offline target it combines shared evidence with the original text files preserved in `evidence/history/ml-v1.0.0/`. The resulting package includes the original viewer and verification manifest. For the hosted target it uses this folder's documentation and the header template in `scripts/ml_presentation/`.
+
+The [original release checks](RELEASE_VALIDATION.md) describe the historical package. Rebuilding the presentation does not retrain a model, generate predictions or establish new analytical performance.

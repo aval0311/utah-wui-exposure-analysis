@@ -1,0 +1,22 @@
+<style id="portfolio-navigation-style">
+nav.portfolio-phase-nav{display:flex!important;flex-wrap:wrap!important;align-items:center;gap:8px!important;margin:0!important;padding:12px 16px!important;background:#e5f0ef!important;border-bottom:1px solid #b9cecd;font:600 13px/1.5 system-ui,sans-serif!important;letter-spacing:normal;text-transform:none}
+nav.portfolio-phase-nav a,nav.portfolio-phase-nav span{display:inline-block!important;padding:8px 12px!important;border-radius:4px;color:#155e63!important;text-decoration:none!important;white-space:normal}
+nav.portfolio-phase-nav [aria-current="page"]{background:#176b70!important;color:white!important;font-weight:700}
+nav.portfolio-phase-nav a:hover{background:#d1e4e2!important;text-decoration:underline!important}
+nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset:2px}
+@media(max-width:480px){nav.portfolio-phase-nav{gap:4px!important;padding:8px!important}nav.portfolio-phase-nav a,nav.portfolio-phase-nav span{padding:7px 9px!important;font-size:12px}}
+@media print{nav.portfolio-phase-nav{display:none!important}}
+</style><style id="project-summary-style">.project-summary{margin:24px 0;padding:18px 22px;background:#fff;border:1px solid var(--line);border-radius:8px}.project-summary h2{font-size:21px;margin:0 0 12px}.project-summary ul{padding-left:20px;margin:0}.project-summary li{margin:8px 0;font-size:16px;line-height:1.55}@media(max-width:640px){.project-summary{padding:16px}.project-summary li{font-size:15px}}</style></head><body><a class="skip" href="#main">Skip to content</a><nav class="portfolio-phase-nav" aria-label="Project phases"><a href="../">Dashboard</a><span aria-current="page">ML case study</span><a href="../history/">Timeline + ML comparison</a><a href="../forecasting/">Forecasting</a></nav><header>
+<div class="eyebrow">Adam Valentino · Machine Learning Case Study · 16 October 2026</div><h1>Utah wildfire occurrence modeling</h1>
+<p>A development case study of probability calibration, geographic validation and the effect of observation area on wildfire rankings.</p>
+<aside class="project-summary" aria-labelledby="project-summary-title">
+<h2 id="project-summary-title">Project at a glance</h2>
+<ul>
+<li><strong>Contribution:</strong> Built a Python geospatial modeling workflow comparing Random Forest and XGBoost for annual recorded wildfire occurrence across 997 Utah study cells.</li>
+<li><strong>Evaluation:</strong> Combined chronological training and calibration with geographic holdouts, then audited reporting gaps, probability quality and unequal cell areas.</li>
+<li><strong>Result:</strong> Selected conservative XGBoost for development probability estimates, with about 1% lower mean annual Brier error than past-rate forecasts. Retained raw XGBoost for ranking and showed that cell area strongly affects which locations enter the top decile.</li>
+</ul>
+</aside>
+<div class="scope"><p><strong>Development 2001–2021 · Annual maps 2013–2021</strong></p><p>Recorded occurrence within county-clipped cells across Salt Lake, Utah and Washington counties. These years informed model selection; the results are not an independent final evaluation or an operational forecast.</p></div>
+<p class="scope"><strong>Next phase:</strong> <a href="../forecasting/">Retrospective forecasting case study</a> &mdash; why cell history outperformed the fixed forecasting models. This separate experiment preserves the frozen ML v1 recommendation.</p>
+<nav aria-label="On this page"><a href="#study">Study</a><a href="#maps">Annual maps</a><a href="#area">Area audit</a><a href="#sources">Sources</a><a href="#reproduce">Reproduce the presentation</a><a href="#downloads">Downloads</a></nav></header>

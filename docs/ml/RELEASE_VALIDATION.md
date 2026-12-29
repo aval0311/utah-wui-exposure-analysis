@@ -1,8 +1,16 @@
 # Release validation
 
+## Hosted presentation checks
+
+Use the [reproduction guide](REPRODUCIBILITY.md) to check the hosted page and the offline release against their respective manifests. A successful local build verifies package integrity. It does not confirm a live deployment or repeat the historical analysis.
+
+## Original standalone validation
+
+The record below applies to the [October 16, 2026 release](https://github.com/aval0311/utah-wui-exposure-analysis/releases/tag/ml-v1.0.0). Its deployment status and viewer commands describe that release at assembly time.
+
 **Passed for local release 1.0.0, October 16, 2026.** This is a standalone retrospective development portfolio, using 2001–2021 evidence and 2013–2021 annual maps. It is ready for publication review. No hosted deployment was performed.
 
-## Completed checks
+### Completed checks
 
 | Check | Result |
 | --- | --- |
@@ -24,7 +32,7 @@ The baseline notebook SHA-256 remains `13ff72d7367edbccbf5c12634f8a41ff1efaa3e46
 
 This step loaded no model objects, fitted no models and generated no model predictions. No 2024–2025 observation or prediction rows were parsed or evaluated. Older artifacts were hashed only to verify preservation.
 
-## Interpretation and reproduction limits
+### Interpretation and reproduction limits
 
 These development years informed model and calibration choices. The package does not establish independent final performance, statewide transfer or operational readiness. Reporting coverage, the 2020 source transition, contemporary terrain, retrospective climate and unequal cell areas remain disclosed analytical limitations.
 

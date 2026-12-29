@@ -2,7 +2,7 @@
   "schema_version": 1,
   "version": "1.0.0",
   "hash_algorithm": "SHA-256",
-  "note": "Manifest excludes itself. ZIP checksum is distributed separately.",
+  "note": "Hosted ML package. The inventory excludes this manifest. The standalone ZIP has its own checksums.",
   "notebook_input_sha256": "b49c482c0f5525a2b231a4e6997af8e5900cef4e28102f237e9abd10d36c6e68",
   "files": [
     {
@@ -187,8 +187,8 @@
     },
     {
       "path": "index.html",
-      "bytes": 49813,
-      "sha256": "2a04ed85508c1ff794faff8345a204db9b77bf3de39938391f7a688c40308712"
+      "bytes": 50813,
+      "sha256": "8c49aa27920f118f40e2bbf1d472af2d60b453f66454eb5a529ca03a164394ad"
     },
     {
       "path": "LICENSE",
@@ -207,13 +207,13 @@
     },
     {
       "path": "PUBLISHING.md",
-      "bytes": 1427,
-      "sha256": "04958ac982a1a52150454b053848ca4bf57bfc88690be94280ea18250f86904b"
+      "bytes": 2010,
+      "sha256": "05fb44ea2adab546fbc87e2fa052367a0e8b0658dd23be530954622faecbe708"
     },
     {
       "path": "README.md",
-      "bytes": 2438,
-      "sha256": "49948a515f6cd823f97550e889cc54cfa5f8c92b68d3cd8476a0fc8111a76d2f"
+      "bytes": 2956,
+      "sha256": "2e4ca2b264ed3a7d4771f403a02bfd07745efe48fb7c12cac0a2432a43e56d95"
     },
     {
       "path": "release.json",
@@ -222,13 +222,13 @@
     },
     {
       "path": "RELEASE_VALIDATION.md",
-      "bytes": 3937,
-      "sha256": "64b5b59f241ef0ac079b124990aed4dbd76bd3507905e2f7b87c210157ac9287"
+      "bytes": 4488,
+      "sha256": "b82e8ad2d3690126d2da26bb951e26dfe8bec7633afa50862ef1ce230434aed9"
     },
     {
       "path": "REPRODUCIBILITY.md",
-      "bytes": 4246,
-      "sha256": "3d4f6dd5accd1043ef11e66cdc03f91b0522cbb3ef4e40f7720c87b0e27be567"
+      "bytes": 5122,
+      "sha256": "ced61cbfa47b15ffa1c5f2dea6659d0b9fcfbb424a2eb70d79f65d4e83dd7abb"
     },
     {
       "path": "SOURCES.md",
@@ -242,8 +242,8 @@
     },
     {
       "path": "viewer.py",
-      "bytes": 10977,
-      "sha256": "a4e2006a6c97a243a686471c7ef062ca21edbed809d7613630108b4ab7421543"
+      "bytes": 3178,
+      "sha256": "0c22deeac26434201e27b4c8d7de9902114a7a10778a8ccb6c4af2636b11e3bf"
     },
     {
       "path": "wui_ml_v1_atlas.pdf",
@@ -278,5 +278,14 @@
   "recruiter_presentation_overlay": {
     "reason": "Reviewed introductory summary, descriptive header, and frozen release reference in reproducibility section; no analytical changes.",
     "original_releases_preserved": true
+  },
+  "presentation_target": "hosted",
+  "presentation_build": {
+    "source_release": "ml-v1.0.0",
+    "scope": "Reviewed hosted instructions and viewer guard. Analytical artifacts are unchanged.",
+    "previous_hosted_index": {
+      "bytes": 49813,
+      "sha256": "2a04ed85508c1ff794faff8345a204db9b77bf3de39938391f7a688c40308712"
+    }
   }
 }

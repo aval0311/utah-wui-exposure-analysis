@@ -106,8 +106,8 @@ def check_pages(site):
         raise ValueError("The dashboard and split asset loader do not match")
 
 
-def reviewed_site(repository):
-    """Check the package inventories, loader inputs and all four entry points."""
+def reviewed_site(repository, *, ml_index=None):
+    """Verify all four pages, optionally using a freshly rendered ML entry page."""
     docs = repository / "docs"
     if docs.is_symlink() or docs.is_junction():
         raise ValueError("Expected a local docs directory")
@@ -124,7 +124,10 @@ def reviewed_site(repository):
         entries = records.items() if isinstance(records, dict) else ((r["path"], r) for r in records)
         for relative, record in entries:
             path = posixpath.dirname(name) + "/" + relative
-            data = read_file(docs, path)
+            if path == "ml/index.html" and ml_index is not None:
+                data = ml_index
+            else:
+                data = read_file(docs, path)
             if path in site or len(data) != record["bytes"] or digest(data) != record["sha256"]:
                 raise ValueError(f"Duplicate or mismatched site file {path}")
             site[path] = data
@@ -148,6 +151,9 @@ def reviewed_site(repository):
     # A changed release layout requires review. Never silently drop or copy extra files.
     actual = {p.relative_to(docs).as_posix() for p in docs.rglob("*")
               if p.is_file() and "__pycache__" not in p.parts}
+    if ml_index is not None:
+        # A rebuild must also work when the generated file is absent.
+        actual.add("ml/index.html")
     if actual != site.keys():
         raise ValueError(f"Unreviewed site inventory: {sorted(actual ^ site.keys())}")
     check_pages(site)
