@@ -49,7 +49,7 @@ python -I -S forecasting_code/review.py
 
 It verifies the forecast package and recalculates the headline comparison from annual scores. The [12 synthetic tests](forecasting_code/VALIDATION.md) require the [numerical dependencies](forecasting_code/requirements.txt).
 
-Reproducing the published exposure estimates exactly requires a separate 27 GB snapshot. The [data guide](data/README.md) lists the public download as pending. The [ML viewer](docs/ml/REPRODUCIBILITY.md) displays saved evidence without the original training pipeline. The [forecasting package](forecasting_code/REPRODUCIBILITY.md) includes model code but requires separately preserved inputs for retraining.
+To reproduce the exposure estimates, follow the [environment and data setup guide](data/README.md#environment-setup). The separate 27 GB snapshot is pending public release. The [ML viewer](docs/ml/REPRODUCIBILITY.md) displays saved evidence without the original training pipeline. The [forecasting package](forecasting_code/REPRODUCIBILITY.md) includes model code but requires separately preserved inputs for retraining.
 
 <details>
 <summary>Preview the dashboard locally</summary>
@@ -60,7 +60,7 @@ From the repository root, run the following command and open [the local map](htt
 python -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
-Keep `docs/index.html` and `docs/assets/` together. The map requests layers over HTTP. Esri basemap tiles require internet access.
+Keep `docs/index.html` and `docs/assets/` together. The local server delivers the map layers over HTTP. Esri basemap tiles require internet access. See the [release guide](RELEASE_HANDOFF.md) to verify the site or stage a new run for review.
 
 </details>
 

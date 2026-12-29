@@ -13,7 +13,7 @@ For offline viewing, download the standalone package from the [original ML v1.0.
 - [Portfolio narrative](narrative.md)
 - [Map atlas with searchable descriptions](wui_ml_v1_atlas.pdf)
 - [Executed snapshot notebook](wui_ml_v1_snapshot.ipynb)
-- [Frozen model decision](decision.md) and [exact specification](data/frozen_specification.json)
+- The [frozen model decision](decision.md) refers to `decision.json`. This release records the feature order, model parameters and calibration rule in [data/frozen_specification.json](data/frozen_specification.json).
 - [Area-audit findings](AREA_AUDIT.md) and [all map captions](map_captions.md)
 - [Sources and vintages](SOURCES.md), [reproducibility](REPRODUCIBILITY.md), [release validation](RELEASE_VALIDATION.md)
 - [License and attribution](DATA_LICENSE.md), [citation](CITATION.cff), [publication handoff](PUBLISHING.md)

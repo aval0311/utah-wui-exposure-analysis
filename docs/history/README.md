@@ -81,4 +81,5 @@ limitations are documented in the [ML source guide](https://aval0311.github.io/u
 and [source license notes](https://aval0311.github.io/utah-wui-exposure-analysis/ml/DATA_LICENSE.md).
 No raw incident records, precise incident locations, or provider logos are bundled.
 
-This published snapshot has not been uploaded to GitHub or deployed.
+[Open the published timeline and ML comparison](https://aval0311.github.io/utah-wui-exposure-analysis/history/)
+or see the [publication notes](PUBLICATION.md) for the offline release and checksum.

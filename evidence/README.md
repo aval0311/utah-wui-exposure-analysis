@@ -1,15 +1,53 @@
 # Validation evidence
 
-Current release checks are summarized in **release_validation.json** and **release_validation.md**.
-They identify the accepted run and the scope of each check.
+[Release validation](release_validation.md) and its [machine-readable record](release_validation.json)
+describe the accepted October 2026 execution. The [release guide](../RELEASE_HANDOFF.md)
+explains how to check the current checkout and stage a candidate for review.
+The original browser reports describe the standalone export. The hosted site
+now bundles Leaflet and loads its layers over HTTP.
 
 - current_run_manifest.json: accepted execution, inputs, coverage, runtime, and acquisition activity.
 - current_historical_occurrence_selection.json: reconciling event-type, date, and spatial selection.
 - current_serial_dask_equivalence.json: independent serial comparison against the accepted Dask products.
 - static_publication_checks.json: executed notebook, syntax, links, warnings, and path checks.
-- browser_v3/: current local dashboard interaction report and screenshots.
+- browser_v3/: retained local dashboard interaction report and screenshots.
 - publication_revision_review.md: changes made in response to the publication audit.
 - reference/serial_reference.json: retained independent serial implementation used for current comparison.
+
+## Geographic checks
+
+The [dashboard inventory](dashboard_inventory.json) links the displayed layers
+to the accepted run, county totals and facility proximity table. The
+[geography check](../scripts/verify_dashboard_geography.py) tests polygon
+validity, county placement, positive-area WUI intersections and facility joins.
+
+In the reviewed layers, 13 WUI features and 48 Census block groups extend
+slightly beyond the independently maintained county outlines. The largest
+shares outside the assigned outline were 0.00097% and 0.466%, respectively,
+measured in the contiguous US Albers equal-area projection (EPSG:5070).
+Each polygon part had an interior point in the assigned county or counties.
+The check preserves the original boundaries. These differences are separate
+from the raster mask comparison in the notebook.
+
+Facility totals describe 1,823 source records at 1,682 distinct positions.
+The 117 shared positions include facilities that may serve different functions.
+A repeated name and location warrants source review before changing any counts.
+
+## Notebook revisions
+
+The notebook hash in [static checks](static_publication_checks.json) and
+[release validation](release_validation.json) refers to the CRLF copy of
+[revision a1cf95e](https://github.com/aval0311/utah-wui-exposure-analysis/commit/a1cf95e17beab2e09c7c3d4bcf9a661b5bf88814).
+The October 16 inventory records a later revision with updated introductory text.
+The [current notebook](../notebooks/utah_wui_exposure_analysis.ipynb) revises
+the setup, dashboard, limitations and publication notes. Its 158 code cells,
+execution counts and saved results are preserved.
+
+| Notebook version | SHA-256 |
+| --- | --- |
+| Original execution record, CRLF | `f4f10033db754cf410ebd8502757cc7340507ea02a4c01450e2feeff4a00086f` |
+| October 16 inventory, Git bytes | `45716fd6d03455f23d0413fb3ed855b768053e69313e1aa791a1875a3195a570` |
+| Documentation revision, Git bytes | `bba51a38075bc536647c6b40730ae99ec784cf6d4cda126a19c4581f0684f2ae` |
 
 ## File checksums
 
@@ -45,6 +83,10 @@ history/v2/ contains the earlier release's execution, clean-environment, equival
 browser reports. The current release's report separately describes reuse of that independently
 created environment for a new execution. Historical browser and fullscreen checks do not by
 themselves establish current public-deployment behavior.
+
+The archived [v2 browser report](history/v2/browser_v2/validation_report.html)
+retains a handoff link relative to the original package. In this repository,
+use the [current release handoff](../RELEASE_HANDOFF.md).
 
 environment-win-64-explicit.txt records the retained tested environment. The root environment.yml
 is the portable environment specification; exact availability on another platform may differ.

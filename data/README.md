@@ -1,36 +1,80 @@
 # Snapshot data and reproducibility
 
-This release uses **wui-snapshot-publication-v3.zip**, distributed separately from the code
-package. Extract its data/ directory and snapshot_manifest.json into the same writable
-workspace. The v1 archive alone does not carry the strengthened v3 integrity contract or
-the matching rebuilt products.
+You can [explore the map](https://aval0311.github.io/utah-wui-exposure-analysis/)
+and read the [executed notebook](../notebooks/utah_wui_exposure_analysis.ipynb)
+without installing software or downloading the analytical inputs.
 
-**Public snapshot download:** pending the maintainer's upload. The adjacent
-snapshot_download.json identifies the matching archive, size, and SHA-256. Saved notebook
-outputs and the dashboard can be reviewed without downloading analytical inputs.
+**The v3 snapshot is pending public release.** Exact reproduction requires
+`wui-snapshot-publication-v3.zip` (27.34 GB). The [archive record](snapshot_download.json)
+lists its size and SHA-256 checksum. Earlier archives and refreshed inputs can
+produce different results.
+
+## Environment setup
+
+Use Git to get the code, then use Conda to create the [analytical environment](../environment.yml)
+and register its Jupyter kernel.
+
+```sh
+git clone https://github.com/aval0311/utah-wui-exposure-analysis.git
+cd utah-wui-exposure-analysis
+conda env create -f environment.yml
+conda activate wui-professional-314
+python -m ipykernel install --user --name wui-professional-314
+```
+
+Skip the first two commands if you are already at the repository root.
+Snapshot verification requires Python 3.14.7 because the analytical recipe
+uses Python's syntax tree representation. The [publication checks](../RELEASE_HANDOFF.md)
+can run separately with Python 3.12 or later.
 
 ## Verify and execute
 
-With the release environment active, verify the extracted workspace:
+1. Compare the downloaded archive's size and SHA-256 with the archive record.
+   Preserve the original ZIP. Extract `data/` and `snapshot_manifest.json`
+   together into a writable workspace outside the repository. Allow additional
+   space for the extracted data, intermediate products and run outputs.
+2. Replace `../workspace` with that directory and run the following commands
+   from the repository root in the activated environment. Start Jupyter only
+   after verification passes.
 
-    python scripts/check_snapshot.py /path/to/workspace
+   ```sh
+   python -B scripts/check_snapshot.py ../workspace
+   jupyter lab notebooks/utah_wui_exposure_analysis.ipynb
+   ```
 
-Open the notebook from the complete code package. Select the tested kernel, set
-PROJECT_ROOT_OVERRIDE to the extracted workspace (or set WUI_PROJECT_ROOT before
-starting Jupyter), retain DATA_MODE="snapshot", restart the kernel, and run all cells.
-The configuration follows the project overview rather than occupying the opening cell.
+3. Select the `wui-professional-314` kernel. Set `PROJECT_ROOT_OVERRIDE` in
+   the configuration cell to the absolute workspace path, or set the
+   `WUI_PROJECT_ROOT` environment variable before starting Jupyter.
+   Keep `DATA_MODE = "snapshot"` and `REBUILD_DERIVED = False` for the
+   published analysis. Restart the kernel and run all cells.
 
-The notebook verifies input hashes and the analytical recipe before processing.
-Required source checks explicitly include the ACS numerical CSV and InFORM GeoJSON,
-alongside Census geometry, raster/archive sources, immutable service responses, and
-the canonical study mask. A changed source fails even when REBUILD_DERIVED=True.
-Only metadata with localized file paths is excluded from byte-level comparison.
+The checker and notebook compare the analytical recipe, settings and complete
+managed input list against the [reviewed v3 inventory](snapshot_manifest.json).
+The 1,067 entries cover 526 source files and 541 derived files. Verification
+checks paths, roles, sizes and SHA-256 hashes. The ZIP also includes supporting
+files such as localizable metadata. The snapshot kernel blocks external Python
+socket connections during analysis and permits local Jupyter and Dask traffic.
+This safeguard applies to the kernel and does not configure a system firewall.
 
-The data workspace is writable. Intermediate metadata and derived rasters can be regenerated;
-a unique run directory separates final outputs. Preserve the original archive as an immutable
-starting point. The notebook kernel blocks external Python socket connections in snapshot
-mode while allowing local Jupyter/Dask communication. This is not a worker or operating-system
-firewall. Dashboard libraries and basemap tiles require internet.
+Each completed snapshot run preserves the starting manifest and records a
+separate `working_snapshot_manifest.json` in `outputs/publication/<run_id>/`.
+Keep that record local because it can contain workspace paths. Use the
+[release guide](../RELEASE_HANDOFF.md#stage-a-completed-run) to stage results for review.
+
+## Preview the dashboard
+
+From the repository root, run the following command and visit
+[the local map](http://127.0.0.1:8000/).
+
+```sh
+python -m http.server 8000 --bind 127.0.0.1 --directory docs
+```
+
+The hosted dashboard loads separate geographic layers over HTTP. Leaflet,
+its marker clustering plugin and the map data ship with the site. Esri
+basemap tiles require internet access. Each analytical run also creates a
+standalone Folium HTML file in its own `dashboard/` directory. That file
+embeds the analytical layers and may request external libraries and tiles.
 
 ## Retained inputs
 
@@ -53,19 +97,19 @@ actual county counts separately.
 
 ## Refresh and rebuild
 
-DATA_MODE="refresh" intentionally reacquires source data. The Census API key comes from
-CENSUS_API_KEY or a hidden prompt. Refresh is not required to reproduce this release and
-can change source availability or results. Review revised observation periods and source
-vintages before accepting a new release; the historical selection dates are explicit in
-the historical-fire phase.
-
-REBUILD_DERIVED=True in snapshot mode recomputes intermediates without live downloads.
-Ordinary snapshot execution rejects a changed analytical recipe. A source-footprint or
-observation-period extension requires a corresponding source acquisition and new snapshot.
-The final manifest records source hashes and resolved stage settings after a completed run.
+- **Refresh** uses `DATA_MODE = "refresh"` in a separate workspace to acquire
+  new inputs. Supply the Census API key through `CENSUS_API_KEY` or the hidden
+  prompt. A refresh creates a candidate inventory. Review source vintages,
+  observation periods and any changed results before accepting a new release.
+  Matching filenames alone cannot establish that the data are the same.
+- **Rebuild** uses `REBUILD_DERIVED = True` in snapshot mode to regenerate
+  intermediates without live downloads. All original sources must still match
+  the trusted inventory. Derived files can change or be missing at startup.
+  The full managed set must be present when the run finishes. Review changes
+  to the recipe and results separately.
 
 The terrain catalog accepts only a maximum 0.00001-degree variation per recomputed query
-bound; larger extent changes require a new source catalog. Grid and coverage checks remain
+bound. Larger extent changes require a new source catalog. Grid and coverage checks remain
 mandatory. The canonical boundary discrepancy is disclosed in the notebook limitations.
 
 ## Distribution
