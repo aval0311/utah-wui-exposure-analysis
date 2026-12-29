@@ -1,66 +1,97 @@
-"""Export one completed run and synchronize the notebook/README release summary."""
-import argparse,csv,json,shutil,sys
+"""Check a completed WUI run and optionally stage a review copy outside the project."""
+
+import argparse
+import csv
+import sys
+import tempfile
 from pathlib import Path
-import nbformat
-repository=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(repository/'src'))
-from wui.publication import add_phase_navigation, release_summary
-from wui.runtime import portable
-parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('workspace',type=Path)
-parser.add_argument('--run',type=Path,help='Completed run directory; defaults to latest passed run.')
-args=parser.parse_args()
-workspace=args.workspace.resolve()
-passed=[]
-for candidate in (workspace/'outputs/publication').iterdir():
-    path=candidate/'run_manifest.json'
-    if path.is_file() and json.loads(path.read_text(encoding='utf-8')).get('analytical_qa_passed'):
-        passed.append(candidate)
-if args.run:
-    run=args.run.resolve()
-elif passed:
-    run=max(passed,key=lambda path:path.name)
-else:
-    raise SystemExit('No completed, passed run is available for publication.')
-manifest=json.loads((run/'run_manifest.json').read_text(encoding='utf-8'))
-if not manifest.get('analytical_qa_passed'):
-    raise SystemExit('Only a passed analytical run can be exported.')
-required=['county_exposure.csv','facility_proximity.csv','hazard_coverage.csv',
-          'historical_occurrence_selection.json','county_exposure.png','facility_proximity.png',
-          'hazard_overview.png','county_coverage_diagnostics.png',
-          'dashboard/Utah_WUI_Exposure_Composite_Fire_Hazard_Dashboard.html']
-for name in required:
-    if not (run/name).is_file():raise SystemExit('Completed run lacks required publication output: '+name)
-for folder in ['docs','images','outputs/tables','outputs/dashboard','evidence']:
-    (repository/folder).mkdir(parents=True,exist_ok=True)
-(repository/'docs/index.html').write_text(
-    add_phase_navigation((run/required[-1]).read_text(encoding='utf-8')),
-    encoding='utf-8', newline='\n')
-for source in run.glob('*.png'):shutil.copy2(source,repository/'images'/source.name)
-for source in run.glob('*.csv'):
-    (repository/'outputs/tables'/source.name).write_text(portable(source.read_text(encoding='utf-8'),workspace),encoding='utf-8')
-for name in ['run_manifest.json','hpc_result.json','sensitivity_weights.json','historical_occurrence_selection.json']:
-    if (run/name).is_file():shutil.copy2(run/name,repository/'evidence'/('current_'+name))
-summary=release_summary(run)
-notebook=repository/'notebooks/utah_wui_exposure_analysis.ipynb'
-nb=nbformat.read(notebook,as_version=4)
-cell=next(c for c in nb.cells if c.id=='release-summary')
-cell.source='<a id="release-results"></a>\n## Results at a glance\n\n'+summary+'\n![County exposure estimates](../images/county_exposure.png)\n'
-nb.metadata['portfolio']['accepted_run']=manifest['run_id']
-nbformat.write(nb,notebook)
-readme=repository/'README.md'
-text=readme.read_text(encoding='utf-8')
-start,end='<!-- RELEASE_RESULTS_START -->','<!-- RELEASE_RESULTS_END -->'
-if text.count(start)!=1 or text.count(end)!=1:raise SystemExit('README requires one release-summary marker pair.')
-text=text.split(start)[0]+start+'\n'+summary+'\n'+end+text.split(end)[1]
-readme.write_text(text,encoding='utf-8')
-redirect='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=../../docs/index.html"><title>Utah WUI dashboard</title></head><body><p><a href="../../docs/index.html">Open the release dashboard</a>.</p></body></html>\n'
-(repository/'outputs/dashboard/Utah_WUI_Exposure_Composite_Fire_Hazard_Dashboard.html').write_text(redirect,encoding='utf-8')
-with (repository/'outputs/dashboard/Utah_WUI_Exposure_Composite_Fire_Hazard_Dashboard_Summary.csv').open('w',newline='',encoding='utf-8') as stream:
-    writer=csv.DictWriter(stream,fieldnames=['RUN_ID','DATA_MODE','ENGINE','DASHBOARD','BYTES'])
-    writer.writeheader();writer.writerow(dict(RUN_ID=run.name,DATA_MODE=manifest['data_mode'],ENGINE=manifest['engine'],
-        DASHBOARD='docs/index.html',BYTES=(repository/'docs/index.html').stat().st_size))
-(repository/'evidence/release_validation.json').write_text(json.dumps({
-    'status':'awaiting release verification','accepted_run':manifest['run_id'],
-    'analytical_qa_passed':True,'note':'Run current equivalence and browser checks before finalizing release evidence.'},indent=2))
-print('Exported and synchronized accepted run:',manifest['run_id'])
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from wui.publication import prepare, select_run
+from wui.publication_site import read_file
+
+
+def destination(path, repository, workspace, *, existing=False):
+    if path.is_symlink() or path.is_junction():
+        raise ValueError("A review directory cannot be a link")
+    target = path.resolve()
+    if any(target.is_relative_to(root) or root.is_relative_to(target) for root in (repository, workspace)):
+        raise ValueError("Use a review directory outside the repository and data workspace")
+    if existing:
+        if not target.is_dir():
+            raise ValueError("No staged review directory found")
+    elif target.exists() or not target.parent.is_dir():
+        raise ValueError("Choose a new directory under an existing parent")
+    return target
+
+
+def verify(directory, files):
+    """Compare every file against the in-memory plan, including the review record."""
+    paths = set()
+    for path in directory.rglob("*"):
+        if path.is_symlink() or path.is_junction():
+            raise ValueError(f"Unexpected link in stage: {path}")
+        if not path.is_dir():
+            paths.add(path.relative_to(directory).as_posix())
+    if paths != files.keys():
+        raise ValueError(f"Unexpected or missing staged paths: {sorted(paths ^ files.keys())}")
+    for path, expected in files.items():
+        if read_file(directory, path) != expected:
+            raise ValueError(f"Staged bytes differ for {path}")
+
+
+def stage(target, files):
+    # Keep partial writes private and on the same filesystem as the final rename.
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".wui-") as temporary:
+        draft = Path(temporary) / "draft"
+        for path, data in files.items():
+            output = draft / path
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(data)
+        verify(draft, files)
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(target)
+        draft.rename(target)
+
+
+def main(argv=None, *, repository=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workspace", type=Path, help="Data workspace containing outputs/publication")
+    parser.add_argument("--run", type=Path, help="Run directory (default: latest passed run)")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--dry-run", action="store_true", help="Validate without writing (default)")
+    action.add_argument("--stage", type=Path, help="Write a verified copy to a new directory")
+    action.add_argument("--verify-stage", type=Path, help="Compare a stage with a fresh dry run")
+    args = parser.parse_args(argv)
+    repository = (repository or Path(__file__).resolve().parents[1]).resolve()
+    try:
+        workspace = args.workspace.resolve(strict=True)
+        if args.stage or args.verify_stage:
+            target = destination(args.stage or args.verify_stage, repository, workspace,
+                                 existing=bool(args.verify_stage))
+        run = select_run(workspace, args.run)
+        files, review = prepare(repository, workspace, run)
+        if args.stage:
+            stage(target, files)
+            print(f"Staged and verified {len(files)} files in {target}")
+        elif args.verify_stage:
+            verify(target, files)
+            print(f"Verified {len(files)} files in {target}")
+        else:
+            print("Dry run passed. No files written.")
+        print(f"Run {run.name} ({review['data_mode']}, {review['engine']})")
+        print("Proposed changes:", ", ".join(review["changed"]) or "none")
+        if not review["sensitivity_included"]:
+            print("Sensitivity was omitted. Review any prior sensitivity files separately.")
+        if review["changed"]:
+            print("Review the README headline, saved notebook outputs and map layers against this run.")
+        print("The site is a reference copy. No release was published.")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, csv.Error, OverflowError) as error:
+        parser.exit(1, f"Publication check failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
