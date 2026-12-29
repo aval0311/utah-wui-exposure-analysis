@@ -73,7 +73,7 @@ def main(argv=None, *, repository=None):
         if args.stage or args.verify_stage:
             target = destination(args.stage or args.verify_stage, repository, workspace,
                                  existing=bool(args.verify_stage))
-        run = select_run(workspace, args.run, report=print)
+        run = select_run(workspace, args.run, report=print, repository=repository)
         files, review = prepare(repository, workspace, run)
         if args.stage:
             stage(target, files)
@@ -84,6 +84,7 @@ def main(argv=None, *, repository=None):
         else:
             print("Dry run passed. No files written.")
         print(f"Run {run.name} ({review['data_mode']}, {review['engine']})")
+        print("Run classification:", review["classification"])
         print("Proposed changes:", ", ".join(review["changed"]) or "none")
         if not review["sensitivity_included"]:
             print("Sensitivity was omitted. Review any prior sensitivity files separately.")

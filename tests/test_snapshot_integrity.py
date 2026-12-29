@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 
 import check_snapshot
-from wui import runtime, snapshot
+from wui import provenance, runtime, snapshot
 
 
 class ReferenceTests(unittest.TestCase):
@@ -161,6 +161,55 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.start()[2], record)
         working = json.loads((output / "working_snapshot_manifest.json").read_bytes())
         self.assertEqual(working["release_manifest_sha256"], snapshot.RELEASE_SHA256)
+
+    def test_record_distinguishes_verified_workspace_from_exact_archive(self):
+        mask = self.work / provenance.MASK
+        mask.parent.mkdir(parents=True)
+        mask.write_bytes(b"fixture")
+        self.data.update(cache_inputs=snapshot.snapshot_inputs(self.work), stage_settings={"stage_168": {}})
+        self.reference.write_bytes(json.dumps(self.data).encode())
+        snapshot.RELEASE_SHA256 = snapshot.sha256(self.reference)
+        self.file.write_bytes(json.dumps(self.data, indent=2).encode())
+        _, output, start = self.start()
+        runtime.cache_contract(self.work, "snapshot", False, "stage_168",
+                               {"HPC_ENGINE": "dask", "fire_hazard_model_version": "1.3"})
+        runtime.finish_contracts(self.work, "snapshot", False)
+        manifest = dict(run_id=output.name, data_mode="snapshot", rebuild_derived=False,
+                        engine="dask", model_version="1.3", study_mask={"sha256": snapshot.sha256(mask)},
+                        snapshot_manifest_sha256=start["manifest_sha256"])
+        kind, record = provenance.identify(self.repo, output, b"", manifest)
+        self.assertEqual(kind, "reproduction")
+        self.assertEqual(record["starting_inventory_sha256"], snapshot.sha256(self.file))
+        self.assertNotEqual(record["starting_inventory_sha256"], snapshot.RELEASE_SHA256)
+        self.assertEqual(record["completed_inventory_sha256"], snapshot.sha256(output / provenance.FINAL))
+        self.assertEqual(record["preflight_sha256"], snapshot.sha256(output / provenance.PREFLIGHT))
+
+    def test_refresh_retains_the_previous_and_new_inventory_separately(self):
+        initial = self.file.read_bytes()
+        _, output, _ = runtime.initialize_run(self.repo, str(self.work), "refresh", False)
+        (self.work / self.census).write_bytes(b"changed")
+        runtime.finish_contracts(self.work, "refresh", False)
+        record = json.loads((output / provenance.IDENTITY).read_bytes())
+        self.assertEqual((output / provenance.START).read_bytes(), initial)
+        self.assertEqual((output / provenance.FINAL).read_bytes(), self.file.read_bytes())
+        self.assertNotEqual(record["starting_inventory_sha256"], record["completed_inventory_sha256"])
+        self.assertEqual(record["completed_inventory_sha256"], snapshot.sha256(self.file))
+        self.assertEqual(record["review_status"], "pending")
+
+    def test_changed_recipe_or_coordinate_report_cannot_finalize(self):
+        _, output, _ = self.start()
+        probe = output / provenance.PREFLIGHT
+        probe.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "preflight changed"):
+            runtime.finish_contracts(self.work, "snapshot", False)
+        self.assertFalse((output / provenance.IDENTITY).exists())
+        _, output, _ = self.start()
+        notebook = self.repo / "notebooks/utah_wui_exposure_analysis.ipynb"
+        notebook.write_text(json.dumps({"cells": [{"cell_type": "code", "metadata": {"original_cell": 15},
+                                                   "source": "value = 1"}]}))
+        with self.assertRaisesRegex(ValueError, "changed during execution"):
+            runtime.finish_contracts(self.work, "snapshot", False)
+        self.assertFalse((output / provenance.IDENTITY).exists())
 
     def test_refresh_does_not_replace_the_release_reference(self):
         original = self.reference.read_bytes()

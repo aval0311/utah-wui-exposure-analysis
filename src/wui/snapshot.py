@@ -148,16 +148,8 @@ def snapshot_inputs(root):
             for name, path in sorted(_managed_files(Path(root)).items())]
 
 
-def verify_snapshot(repository, root, *, rebuild=False):
-    """Check inventory identity, actual file coverage and bytes before any workspace writes."""
-    if sys.version_info[:3] != RECIPE_PYTHON:
-        required = ".".join(map(str, RECIPE_PYTHON))
-        raise ValueError(f"Snapshot recipe verification requires Python {required} from environment.yml. "
-                         f"Found {sys.version.split()[0]}. Activate the pinned environment and retry.")
-    if type(rebuild) is not bool:
-        raise ValueError("REBUILD_DERIVED must be a boolean")
-    reference = release_manifest(repository)
-    manifest, digest = _manifest(root / "snapshot_manifest.json")
+def check_inventory(reference, manifest):
+    """Check the retained starting manifest, independently of the mutable workspace."""
     for field in ("schema_version", "snapshot_version", "recipe_sha256", "stage_settings"):
         if type(manifest.get(field)) is not type(reference[field]) or manifest[field] != reference[field]:
             raise ValueError(f"Unexpected snapshot manifest field: {field}")
@@ -168,6 +160,20 @@ def verify_snapshot(repository, root, *, rebuild=False):
         raise ValueError("Invalid snapshot path_aliases")
     expected = _index(reference["cache_inputs"])
     _compare(expected, _index(manifest.get("cache_inputs")))
+    return expected
+
+
+def verify_snapshot(repository, root, *, rebuild=False):
+    """Check inventory identity, actual file coverage and bytes before any workspace writes."""
+    if sys.version_info[:3] != RECIPE_PYTHON:
+        required = ".".join(map(str, RECIPE_PYTHON))
+        raise ValueError(f"Snapshot recipe verification requires Python {required} from environment.yml. "
+                         f"Found {sys.version.split()[0]}. Activate the pinned environment and retry.")
+    if type(rebuild) is not bool:
+        raise ValueError("REBUILD_DERIVED must be a boolean")
+    reference = release_manifest(repository)
+    manifest, digest = _manifest(root / "snapshot_manifest.json")
+    expected = check_inventory(reference, manifest)
     recipe = recipe_hash(repository)
     if recipe != reference["recipe_sha256"] and not rebuild:
         raise ValueError("Analytical recipe changed. Review the code before rebuilding derived inputs.")

@@ -13,6 +13,7 @@ snapshot nor a network connection.
 
 ```sh
 python -B -m unittest discover -s tests -p "test*publication*.py" -v
+python -B -m unittest discover -s tests -p test_serial_equivalence.py -v
 python -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
@@ -57,6 +58,50 @@ inside the new run directory. This local record can contain workspace paths.
 Keep it outside the public package. A refresh creates a candidate inventory
 for review in its own workspace. It cannot redefine the published v3 baseline.
 
+## Identify the run
+
+The [exporter](scripts/export_publication.py) checks the selected execution
+against the [reviewed v3 inventory](data/snapshot_manifest.json). Passing
+analytical QA makes a run eligible for review. Only the original run
+`20261012T180540Z_eb3fdcb7` can reproduce the accepted summary. It predates
+run identity records. The exporter checks its original manifest, tables,
+figures and evidence, allowing for Git line endings and portable CSV paths.
+
+| Classification | Evidence | Review action |
+|---|---|---|
+| Accepted | Historical run ID and matching reviewed evidence | Retain the original summary |
+| Reproduction | New snapshot run with the v3 recipe, settings, model and full inventory | Compare results with v3 |
+| Verification | Rebuilt derivatives using the v3 method and verified sources | Check regenerated results for equivalence |
+| Candidate | Refreshed data or a rebuild with a revised method | Review inputs, methods and results separately |
+
+Keep `run_identity.json`, `coordinate_preflight.json`,
+`working_snapshot_manifest.json` and any `starting_snapshot_manifest.json`
+in the run directory. These private records distinguish the inputs at startup
+from the completed inventory. For a refresh the starting inventory may be
+absent or describe a previous acquisition. A changed recipe cannot establish
+which transformations ran from the startup check alone. Its vector method
+is recorded as unverified. The standalone vector helper is not active in v3.
+
+Missing or inconsistent records stop review. Earlier experimental runs
+without these records stay outside the release process. Do not retrofit
+an identity or reuse the historical run ID. Use a fresh execution if needed.
+
+## Check serial and Dask agreement
+
+Use the analytical environment and select a completed Dask run with its
+original inputs and rasters still available.
+
+```sh
+python -B scripts/verify_current_equivalence.py ../workspace --run ../workspace/outputs/publication/RUN_ID
+```
+
+After input validation the comparison creates `serial_equivalence/` under
+the selected run. Check `result.json` there for the run ID, evidence hashes
+and comparison status. A mismatch returns an error and preserves the local
+failure record. The command refuses to overwrite an existing comparison.
+The [published comparison](evidence/current_serial_dask_equivalence.json)
+remains tied to the historical run.
+
 ## Stage a completed run
 
 Use a separate data workspace. The exporter reads the notebook's completed v3
@@ -76,6 +121,13 @@ newest first and reports each run explicitly marked as having failed analytical
 QA. A missing manifest in a run directory, an invalid record or a failed check
 on the selected run stops the export. The ML viewer, builder and site exporter
 also check the hosted release metadata and the 50 expected ML files.
+
+For a new run, inspect the classification in `review.json`, the proposed
+summary and `evidence/proposed_*.json`. The notebook keeps its original
+`accepted_run` and adds `proposed_run` to the review copy. The saved outputs
+remain those of the original notebook. Every new run requires dashboard
+reconciliation, even if its totals match. Never copy a proposal over the
+accepted release.
 
 The exporter validates the run, the README markers, the notebook summary cell
 and the reviewed site before writing. It reads back every file in a temporary

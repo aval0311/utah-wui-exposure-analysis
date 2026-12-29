@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "src")]
 import export_publication as export
+from wui import provenance, snapshot
 from wui.publication import COLUMNS, DASHBOARD, END, NOTEBOOK, START, check_tables, parse_table, select_run
 from wui.publication_site import PAGES, check_pages, read_file, reviewed_site
 
@@ -197,7 +198,7 @@ class PublicationTests(unittest.TestCase):
         cls.project = Path(temporary.name).resolve() / "project"
         for directory in ("docs", "outputs/dashboard", "outputs/tables", "images"):
             shutil.copytree(ROOT / directory, cls.project / directory)
-        for name in ("README.md", NOTEBOOK, "evidence/dashboard_inventory.json", "evidence/release_validation.json",
+        for name in ("README.md", NOTEBOOK, "data/snapshot_manifest.json", "evidence/dashboard_inventory.json", "evidence/release_validation.json",
                      "evidence/release_validation.md", "evidence/current_run_manifest.json",
                      "evidence/current_historical_occurrence_selection.json",
                      "evidence/current_hpc_result.json", "evidence/current_sensitivity_weights.json"):
@@ -210,14 +211,22 @@ class PublicationTests(unittest.TestCase):
         self.base = Path(temporary.name).resolve()
         self.workspace = self.base / "workspace"
         self.target = self.base / "review"
-        self.manifest = json.loads((self.project / "evidence/current_run_manifest.json").read_bytes())
+        self.fixture_run("20261013T114500Z_abc12345")
+        self.complete()
+
+    def fixture_run(self, run_id):
+        def evidence(name):
+            raw = (self.project / "evidence" / ("current_" + name)).read_bytes()
+            return raw.replace(provenance.ACCEPTED_RUN.encode(), run_id.encode())
+
+        self.manifest = json.loads(evidence("run_manifest.json"))
         self.run = self.workspace / "outputs/publication" / self.manifest["run_id"]
         (self.run / "dashboard").mkdir(parents=True)
         for source in ("outputs/tables/*.csv", "images/*.png"):
             for file in self.project.glob(source):
                 shutil.copyfile(file, self.run / file.name)
         for name in ("hpc_result.json", "historical_occurrence_selection.json", "sensitivity_weights.json"):
-            shutil.copyfile(self.project / "evidence" / ("current_" + name), self.run / name)
+            (self.run / name).write_bytes(evidence(name))
         self.dashboard = self.run / "dashboard" / (DASHBOARD + ".html")
         raw = b"<!DOCTYPE html><html><body>Standalone run only</body></html>"
         self.dashboard.write_bytes(raw)
@@ -225,6 +234,35 @@ class PublicationTests(unittest.TestCase):
         path = self.dashboard.relative_to(self.workspace).as_posix()
         record, = [item for item in self.manifest["files"] if item["path"] == path]
         record.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+        write_json(self.run / "run_manifest.json", self.manifest)
+
+    def complete(self, *, revised=False):
+        # Create genuine private records from the reviewed inventory without
+        # requiring the separate source archive or analytical libraries.
+        initial = (self.project / "data/snapshot_manifest.json").read_bytes()
+        working = json.loads(initial)
+        refresh = self.manifest["data_mode"] == "refresh"
+        if refresh:
+            self.manifest["snapshot_manifest_sha256"] = None
+            (self.run / provenance.START).unlink(missing_ok=True)
+        else:
+            (self.workspace / "snapshot_manifest.json").write_bytes(initial)
+            working["release_manifest_sha256"] = snapshot.RELEASE_SHA256
+        if revised:
+            working["recipe_sha256"] = "a" * 64
+        working["path_aliases"] = [self.workspace.as_posix()]
+        probe = {"source_crs": "EPSG:4326", "target_crs": "EPSG:26912", "proj_network": False,
+                 "historical_controls_passed": 10, "washington_check_passed": True,
+                 "forward": "Inverse of NAD83 to WGS 84 (1) + UTM zone 12N",
+                 "reverse": "Inverse of UTM zone 12N + NAD83 to WGS 84 (1)"}
+        write_json(self.run / provenance.PREFLIGHT, probe)
+        state = dict(repository=self.project, root=self.workspace, output=self.run,
+                     initial_digest=self.manifest["snapshot_manifest_sha256"],
+                     recipe=working["recipe_sha256"], mode=self.manifest["data_mode"],
+                     engine=self.manifest["engine"], rebuild=self.manifest["rebuild_derived"],
+                     model_version=self.manifest["model_version"],
+                     preflight_sha256=snapshot.sha256(self.run / provenance.PREFLIGHT))
+        provenance.record(state, working, json.dumps(working).encode())
         write_json(self.run / "run_manifest.json", self.manifest)
 
     def invoke(self, *args):
@@ -257,10 +295,11 @@ class PublicationTests(unittest.TestCase):
         table = self.run / "facility_proximity.csv"
         original = table.read_bytes()
         table.write_bytes(original.replace(b"Shelters,1,37,", b"Shelters,2,36,"))
+        self.complete()
         self.assertIn("Dashboard reconciliation required", self.invoke("--stage", self.target))
         review = json.loads((self.target / "review.json").read_bytes())
         self.assertEqual(review["dashboard_reconciliation"], {
-            "required": True, "reference_run_id": self.manifest["run_id"],
+            "required": True, "reference_run_id": provenance.ACCEPTED_RUN,
             "changed_tables": ["outputs/tables/facility_proximity.csv"],
         })
         self.assertEqual(inventory(self.project / "docs"), inventory(self.target / "docs"))
@@ -279,10 +318,16 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(before, (inventory(self.project), inventory(self.base)))
 
     def test_snapshot_preserves_reviewed_site_summaries_and_validation(self):
+        self.fixture_run(provenance.ACCEPTED_RUN)
+        history = self.run / "historical_occurrence_summary.csv"
+        history.write_bytes(history.read_bytes().replace(b"<WORKSPACE>", str(self.workspace).encode()))
+        # Only this test substitutes the digest for the small HTML fixture.
+        checksum = provenance.text_digest((self.run / "run_manifest.json").read_bytes())
+        self.enterContext(patch.object(provenance, "ACCEPTED_MANIFEST", checksum))
         before = inventory(self.project)
         (self.run / "private.csv").write_bytes(b"never copy")
         (self.run / "debug.png").write_bytes(b"never copy")
-        self.invoke("--stage", self.target)
+        self.invoke("--run", self.run, "--stage", self.target)
         self.assertEqual(before, inventory(self.project))
         self.assertEqual(inventory(self.project / "docs"), inventory(self.target / "docs"))
         for name in ("README.md", NOTEBOOK):
@@ -293,11 +338,11 @@ class PublicationTests(unittest.TestCase):
         report = json.loads((self.target / "review.json").read_bytes())
         self.assertEqual(report["standalone_dashboard"]["bytes"], self.dashboard.stat().st_size)
         self.assertEqual(report["reference_site"]["bytes"], (self.project / "docs/index.html").stat().st_size)
-        self.assertIn("Verified", self.invoke("--verify-stage", self.target))
+        self.assertIn("Verified", self.invoke("--run", self.run, "--verify-stage", self.target))
         changed = self.target / "docs/assets/app.js"
         changed.write_bytes(b"changed")
         with self.assertRaisesRegex(SystemExit, "1"), contextlib.redirect_stderr(io.StringIO()):
-            self.invoke("--verify-stage", self.target)
+            self.invoke("--run", self.run, "--verify-stage", self.target)
         self.assertEqual(changed.read_bytes(), b"changed")
 
     def test_refresh_updates_only_summary_and_metadata(self):
@@ -305,19 +350,22 @@ class PublicationTests(unittest.TestCase):
         write_json(self.run / "run_manifest.json", self.manifest)
         (self.run / "weight_sensitivity.csv").unlink()
         (self.run / "sensitivity_weights.json").unlink()
+        self.complete()
         self.invoke("--stage", self.target)
         source = (self.project / "README.md").read_bytes()
         output = (self.target / "README.md").read_bytes()
         self.assertEqual(source.split(START.encode())[0], output.split(START.encode())[0])
         self.assertEqual(source.split(END.encode())[1], output.split(END.encode())[1])
         summary = output.decode().split(START)[1].split(END)[0].strip()
-        self.assertIn("Accepted refresh run", summary)
+        self.assertIn("Candidate refresh pending review", summary)
         self.assertIn("complete refresh run", summary)
         self.assertNotIn("snapshot", summary)
         self.assertNotIn("Sensitivity uses", summary)
         self.assertFalse((self.target / "outputs/tables/weight_sensitivity.csv").exists())
         old = json.loads((self.project / NOTEBOOK).read_bytes())
         new = json.loads((self.target / NOTEBOOK).read_bytes())
+        self.assertEqual(new["metadata"]["portfolio"]["accepted_run"], provenance.ACCEPTED_RUN)
+        self.assertEqual(new["metadata"]["portfolio"]["proposed_run"], self.run.name)
         for a, b in zip(old["cells"], new["cells"], strict=True):
             if a["id"] == "release-summary":
                 # The README follows checkout line endings, while notebook cells use LF.
@@ -326,6 +374,93 @@ class PublicationTests(unittest.TestCase):
                 self.assertIn(readme_summary, notebook_summary)
             else:
                 self.assertEqual(a, b)
+
+    def test_historical_identity_depends_on_reviewed_evidence_and_outputs(self):
+        original = (ROOT / "evidence/current_run_manifest.json").read_bytes()
+        self.assertEqual(provenance.text_digest(original), provenance.ACCEPTED_MANIFEST)
+        self.fixture_run(provenance.ACCEPTED_RUN)
+        (self.run / "run_manifest.json").write_bytes(original)
+        self.assertEqual(select_run(self.workspace, self.run), self.run)
+        self.assertNotEqual(select_run(self.workspace), self.run)
+        write_json(self.run / "run_manifest.json", self.manifest)
+        self.rejected("Historical run ID", "--run", self.run, "--stage", self.target)
+        # Account for the fixture HTML only, then try a valid but different figure.
+        checksum = provenance.text_digest((self.run / "run_manifest.json").read_bytes())
+        with patch.object(provenance, "ACCEPTED_MANIFEST", checksum):
+            shutil.copyfile(self.run / "hazard_overview.png", self.run / "county_exposure.png")
+            self.rejected("reviewed outputs", "--run", self.run, "--dry-run")
+
+    def test_new_runs_never_approve_themselves(self):
+        for rebuild, revised, kind in [(False, False, "reproduction"), (True, False, "verification"),
+                                       (True, True, "candidate")]:
+            with self.subTest(kind=kind):
+                self.manifest["rebuild_derived"] = rebuild
+                self.complete(revised=revised)
+                target = self.base / kind
+                self.assertIn(kind, self.invoke("--run", self.run, "--stage", target))
+                review = json.loads((target / "review.json").read_bytes())
+                self.assertEqual(review["classification"], kind)
+                self.assertTrue(all((target / path).is_file() for path in review["changed"]))
+                self.assertTrue(review["dashboard_reconciliation"]["required"])
+                self.assertEqual(review["accepted_run"], provenance.ACCEPTED_RUN)
+                self.assertNotIn(self.workspace.as_posix(), json.dumps(review))
+                self.assertNotIn("Accepted snapshot run", (target / "README.md").read_text(encoding="utf8"))
+                metadata = json.loads((target / NOTEBOOK).read_bytes())["metadata"]["portfolio"]
+                self.assertEqual(metadata["proposed_run"], self.run.name)
+                self.assertEqual(metadata["accepted_run"], provenance.ACCEPTED_RUN)
+                self.assertTrue((target / "evidence/proposed_run_manifest.json").is_file())
+                self.assertFalse((target / "evidence/current_run_manifest.json").exists())
+                for private in (provenance.START, provenance.FINAL, provenance.PREFLIGHT, provenance.IDENTITY):
+                    self.assertFalse(list(target.rglob(private)))
+
+    def test_reject_conflicting_manifest_and_receipt(self):
+        for key, value in [("rebuild_derived", "false"), ("rebuild_derived", 1),
+                           ("snapshot_manifest_sha256", "f" * 64), ("model_version", "2.0"),
+                           ("study_mask", dict(self.manifest["study_mask"], sha256="f" * 64))]:
+            with self.subTest(field=key):
+                write_json(self.run / "run_manifest.json", {**self.manifest, key: value})
+                for chosen in (None, self.run):
+                    with self.assertRaises(ValueError):
+                        select_run(self.workspace, chosen)
+        write_json(self.run / "run_manifest.json", self.manifest)
+        path = self.run / provenance.IDENTITY
+        record = json.loads(path.read_bytes())
+        for key, value in [("review_status", "accepted"), ("run_id", provenance.ACCEPTED_RUN),
+                           ("recipe_sha256", "f" * 64), ("vector_method", "explicit"),
+                           ("completed_inventory_sha256", "e" * 64), ("stage_settings_sha256", "0" * 64)]:
+            with self.subTest(field=key):
+                write_json(path, {**record, key: value})
+                with self.assertRaises(ValueError):
+                    select_run(self.workspace)
+        path.unlink()
+        self.rejected("run_identity.json", "--stage", self.target)
+
+    def test_cannot_drop_completed_sensitivity_results(self):
+        (self.run / "sensitivity_weights.json").unlink()
+        (self.run / "weight_sensitivity.csv").unlink()
+        self.rejected("availability differs", "--dry-run")
+
+    def test_missing_or_changed_evidence_prevents_verification(self):
+        self.invoke("--stage", self.target)
+        for name in (provenance.START, provenance.FINAL, provenance.PREFLIGHT, "county_exposure.png"):
+            with self.subTest(name=name):
+                path = self.run / name
+                before = path.read_bytes()
+                path.write_bytes((self.run / "hazard_overview.png").read_bytes())
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    self.invoke("--verify-stage", self.target)
+                path.write_bytes(before)
+        self.assertIn("Verified", self.invoke("--verify-stage", self.target))
+
+    def test_selected_input_must_match_completed_inventory(self):
+        source = next(row for row in self.manifest["files"] if row["path"].startswith("data/"))
+        source["sha256"] = "a" * 64
+        write_json(self.run / "run_manifest.json", self.manifest)
+        self.rejected("completed inventory disagree", "--dry-run")
+
+    def test_only_rebuild_permits_a_revised_snapshot_recipe(self):
+        self.complete(revised=True)
+        self.rejected("snapshot replay requires", "--dry-run")
 
     def test_missing_duplicate_and_reversed_markers_leave_files_intact(self):
         for text in (START, END, START + START + END, END + START):

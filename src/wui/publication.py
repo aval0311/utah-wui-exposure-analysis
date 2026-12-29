@@ -6,6 +6,9 @@ import json
 import math
 import re
 from datetime import datetime, timedelta
+from pathlib import Path
+
+from . import provenance
 
 from .dashboard import INVENTORY, TABLES
 from .publication_site import check_png, digest, read_file, reviewed_site
@@ -126,7 +129,12 @@ def _run_manifest(run, *, allow_failed=False):
         if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed <= 0:
             raise ValueError("Invalid elapsed_seconds")
         utc_time(info.get("completed_utc"), "completed_utc")
-        if info["data_mode"] == "snapshot":
+        if type(info.get("rebuild_derived")) is not bool or (
+                info["rebuild_derived"] and info["data_mode"] == "refresh"):
+            raise ValueError("Invalid rebuild_derived setting")
+        if not isinstance(info.get("model_version"), str) or not info["model_version"].strip():
+            raise ValueError("Invalid model_version")
+        if info["data_mode"] == "snapshot" or info.get("snapshot_manifest_sha256") is not None:
             checksum = info.get("snapshot_manifest_sha256")
             if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
                 raise ValueError("Invalid snapshot_manifest_sha256")
@@ -136,7 +144,15 @@ def _run_manifest(run, *, allow_failed=False):
         raise ValueError(f"{run.name}/run_manifest.json: {error}") from error
 
 
-def select_run(workspace, explicit=None, *, report=None):
+def _identity(repository, run, raw, manifest):
+    try:
+        return provenance.identify(repository, run, raw, manifest)
+    except (OSError, KeyError, TypeError, AttributeError, ValueError) as error:
+        raise ValueError(f"{run.name}: cannot verify run identity: {error}") from error
+
+
+def select_run(workspace, explicit=None, *, report=None, repository=None):
+    repository = repository or Path(__file__).resolve().parents[2]
     parent = workspace / "outputs/publication"
     if parent.resolve() != parent or not parent.is_dir():
         raise ValueError(f"Expected a local run directory at {parent}")
@@ -144,7 +160,7 @@ def select_run(workspace, explicit=None, *, report=None):
         run = explicit.resolve(strict=True)
         if run.parent != parent or explicit.is_symlink() or explicit.is_junction():
             raise ValueError("Select a run directly under this workspace's outputs/publication")
-        _run_manifest(run)
+        _identity(repository, run, *_run_manifest(run))
         return run
     for run in sorted(parent.iterdir(), reverse=True):
         if run.is_symlink() or run.is_junction() or not run.is_dir():
@@ -153,8 +169,9 @@ def select_run(workspace, explicit=None, *, report=None):
             continue
         if not RUN_ID.fullmatch(run.name) and not (run / "run_manifest.json").exists():
             continue
-        _, info = _run_manifest(run, allow_failed=True)
+        raw, info = _run_manifest(run, allow_failed=True)
         if info["analytical_qa_passed"]:
+            _identity(repository, run, raw, info)
             return run
         if report is not None:
             report(f"Skipped {run.name}: failed analytical QA.")
@@ -464,14 +481,22 @@ def check_tables(tables, evidence):
                           manifest["weights"], modeled)
 
 
-def release_summary(manifest, tables):
+def release_summary(manifest, tables, classification):
     mode = manifest["data_mode"]
     counties = tables["county_exposure"]
     coverage = tables["hazard_coverage"]
     sensitivity = tables.get("weight_sensitivity", [])
+    label = {
+        "accepted": "Accepted snapshot run",
+        "reproduction": "Snapshot reproduction pending review",
+        "verification": "Verification rebuild pending review",
+        "candidate": "Candidate refresh pending review" if mode == "refresh" else "Candidate rebuild pending review",
+    }[classification]
     lines = [
-        f"Accepted {mode} run: **{manifest['run_id']}**, completed **{manifest['completed_utc'][:10]} UTC**.",
-        "This summary is synchronized from exported tables; new execution results appear later in the notebook.",
+        f"{label}: **{manifest['run_id']}**, completed **{manifest['completed_utc'][:10]} UTC**.",
+        ("This summary is synchronized from exported tables; new execution results appear later in the notebook."
+         if classification == "accepted" else
+         "These proposed results require review. The saved notebook outputs and reference map belong to the accepted run."),
         "", "| County | Estimated residents in mapped WUI | Estimated housing units | Share of county population |",
         "|---|---:|---:|---:|",
     ]
@@ -518,7 +543,7 @@ def release_summary(manifest, tables):
     return "\n".join(lines) + "\n"
 
 
-def summaries(repository, manifest, summary):
+def summaries(repository, manifest, summary, classification):
     raw = read_file(repository, "README.md").decode("utf-8")
     if raw.count(START) != 1 or raw.count(END) != 1 or raw.index(START) > raw.index(END):
         raise ValueError("README requires one ordered release-summary marker pair")
@@ -534,12 +559,17 @@ def summaries(repository, manifest, summary):
     if notebook["nbformat"] != 4 or len(cells) != 1 or cells[0]["cell_type"] != "markdown":
         raise ValueError("Expected one release-summary markdown cell in the v4 notebook")
     metadata = notebook["metadata"]["portfolio"]
-    previous = metadata["accepted_run"]
+    if metadata["accepted_run"] != provenance.ACCEPTED_RUN:
+        raise ValueError("The notebook must retain the reviewed v3 accepted_run")
     source = ('<a id="release-results"></a>\n## Results at a glance\n\n' + summary
               + "\n![County exposure estimates](../images/county_exposure.png)\n")
-    if previous != manifest["run_id"] or "".join(cells[0]["source"]) != source:
+    if classification == "accepted":
+        if "".join(cells[0]["source"]) != source or readme != raw:
+            raise ValueError("Historical summaries differ from the reviewed v3 results")
+    else:
         cells[0]["source"] = source.splitlines(keepends=True)
-        metadata["accepted_run"] = manifest["run_id"]
+        metadata["proposed_run"] = manifest["run_id"]
+        metadata["review_classification"] = classification
         metadata["status"] = "Proposed summary only. Saved execution outputs require independent review."
         original = (json.dumps(notebook, indent=1, ensure_ascii=False, allow_nan=False) + "\n").encode()
     return {"README.md": readme.encode(), NOTEBOOK: original}
@@ -548,7 +578,9 @@ def summaries(repository, manifest, summary):
 def prepare(repository, workspace, run):
     """Preflight inputs and render an explicit allowlist, entirely in memory."""
     raw, manifest = _run_manifest(run)
+    classification, identity = _identity(repository, run, raw, manifest)
     dashboard = _check_run_dashboard(run, manifest)
+    artifacts = {}
     sensitivity = (run / "weight_sensitivity.csv").exists()
     if sensitivity != (run / "sensitivity_weights.json").exists():
         raise ValueError("Sensitivity table and weights must be supplied together")
@@ -558,25 +590,33 @@ def prepare(repository, workspace, run):
     files, tables, evidence = {}, {}, {}
     for name in names:
         content = read_file(run, name + ".json")
-        evidence[name] = json.loads(content)
+        if name != "run_manifest":
+            artifacts[name + ".json"] = content
+        evidence[name] = json.loads(content, object_pairs_hook=_unique_fields, parse_constant=_invalid_number)
         files[f"evidence/current_{name}.json"] = content
     if files["evidence/current_run_manifest.json"] != raw:
         raise ValueError("Run manifest changed during preflight")
     for name in COLUMNS:
         if name == "weight_sensitivity" and not sensitivity:
             continue
-        content = read_file(run, name + ".csv").decode("utf-8-sig").replace("\r\n", "\n")
+        artifacts[name + ".csv"] = read_file(run, name + ".csv")
+        content = artifacts[name + ".csv"].decode("utf-8-sig").replace("\r\n", "\n")
         content = portable(content, workspace)
+        if identity is None:
+            # Historical CSVs are pinned in their portable, published form.
+            artifacts[name + ".csv"] = content.encode()
         tables[name] = parse_table(name, content)
         files[f"outputs/tables/{name}.csv"] = content.encode()
     check_tables(tables, evidence)
     for name in FIGURES:
         data = read_file(run, name + ".png")
+        artifacts[name + ".png"] = data
         check_png(data, name)
         files[f"images/{name}.png"] = data
 
-    summary = release_summary(manifest, tables)
-    files.update(summaries(repository, manifest, summary))
+    provenance.check_outputs(identity, artifacts)
+    summary = release_summary(manifest, tables, classification)
+    files.update(summaries(repository, manifest, summary, classification))
     inventory = json.loads(read_file(repository, INVENTORY))
     site = reviewed_site(repository, inventory=inventory)
     changed = []
@@ -591,7 +631,8 @@ def prepare(repository, workspace, run):
     review = {
         "status": "Review only. Publication and browser validation pending.",
         "run_id": run.name, "data_mode": manifest["data_mode"], "engine": manifest["engine"],
-        "changed": sorted(changed), "sensitivity_included": sensitivity,
+        "classification": classification, "accepted_run": provenance.ACCEPTED_RUN,
+        "sensitivity_included": sensitivity,
         "manual_review": [
             "Check the README headline, county shares, facility counts and date outside the markers.",
             "Reconcile the saved notebook outputs and the separate map layers with this run.",
@@ -601,13 +642,25 @@ def prepare(repository, workspace, run):
         "reference_site": {"version": "split-assets", "path": "docs/index.html",
                            "bytes": len(entry), "sha256": digest(entry), "files": len(site)},
     }
+    if identity is not None:
+        # Never stage the local inventories, paths or a user-supplied approval flag.
+        review["analysis"] = {key: identity[key] for key in (
+            "analytical_version", "model_version", "recipe_sha256", "stage_settings_sha256",
+            "vector_method", "vector_helper_sha256", "rebuild_derived", "study_mask_sha256",
+            "starting_inventory_sha256", "completed_inventory_sha256",
+        )}
+        for name in names:
+            files[f"evidence/proposed_{name}.json"] = files.pop(f"evidence/current_{name}.json")
     # Keep new analytical runs reviewable without certifying a previous map as current.
     differences = sorted(set(changed) & {"outputs/tables/" + name for name in TABLES})
-    if differences or inventory["run_id"] != run.name:
+    if identity is not None or differences or inventory["run_id"] != run.name:
         review["status"] = "Review only. Dashboard reconciliation required before publication."
         review["dashboard_reconciliation"] = {
             "required": True, "reference_run_id": inventory["run_id"], "changed_tables": differences,
         }
+    if identity is not None:
+        changed = [path.replace("evidence/current_", "evidence/proposed_") for path in changed]
+    review["changed"] = sorted(changed)
     files.update(site)
     files["review.json"] = (json.dumps(review, indent=2, allow_nan=False) + "\n").encode()
     return files, review

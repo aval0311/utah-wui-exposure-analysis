@@ -130,6 +130,11 @@ actual county counts separately.
   The full managed set must be present when the run finishes. Review changes
   to the recipe and results separately.
 
+Each completed run retains its [local identity records](../RELEASE_HANDOFF.md#identify-the-run).
+Keep these files together for review. The working inventory can contain
+machine-specific paths. A refresh writes the new inventory to the workspace
+and keeps a separate copy in the run directory.
+
 The terrain catalog accepts only a maximum 0.00001-degree variation per recomputed query
 bound. Larger extent changes require a new source catalog. Grid and coverage checks remain
 mandatory. The canonical boundary discrepancy is disclosed in the notebook limitations.

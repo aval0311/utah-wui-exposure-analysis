@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import coordinates, snapshot
+from . import coordinates, provenance, snapshot
 from .snapshot import (
     REQUIRED_TABULAR_VECTOR_SOURCES, check_completed_inputs,
     recipe_hash, sha256, snapshot_inputs, verify_snapshot,
@@ -54,6 +54,8 @@ def analytical_network_guard():
 def initialize_run(repository, override, mode, rebuild):
     if mode not in {'snapshot','refresh'}:
         raise ValueError('DATA_MODE must be snapshot or refresh.')
+    if type(rebuild) is not bool or (mode == 'refresh' and rebuild):
+        raise ValueError("REBUILD_DERIVED must be boolean and is only available for snapshots.")
     # Same check as the CLI, repeated in the process that will run the notebook.
     # Run before workspace creation, metadata localization or cache access.
     coordinate_report = coordinates.check_coordinates()
@@ -91,7 +93,9 @@ def initialize_run(repository, override, mode, rebuild):
     output.mkdir(parents=True,exist_ok=False)
     (output / 'coordinate_preflight.json').write_text(
         json.dumps(coordinate_report, indent=2) + '\n', encoding='utf-8')
-    _STATE.update(root=root, output=output, recipe=recipe, manifest=manifest, mode=mode, rebuild=rebuild)
+    _STATE.update(root=root, output=output, recipe=recipe, manifest=manifest, mode=mode, rebuild=rebuild,
+                  initial_digest=initial_digest, repository=Path(repository).resolve(),
+                  preflight_sha256=sha256(output / provenance.PREFLIGHT), engine=None, model_version=None)
     return root,output,{'manifest_sha256': initial_digest}
 
 def cache_contract(root,mode,rebuild,stage,namespace):
@@ -102,6 +106,10 @@ def cache_contract(root,mode,rebuild,stage,namespace):
             'fire_hazard_vegetation_dryness_normalization_bounds',
             'fire_hazard_components','fire_hazard_cell_size','fire_hazard_target_crs')
     values = {k:portable(namespace[k],root) for k in keys if k in namespace}
+    for field, key in (('engine', 'HPC_ENGINE'), ('model_version', 'fire_hazard_model_version')):
+        if _STATE[field] is not None and _STATE[field] != namespace[key]:
+            raise ValueError(f'{key} changed during execution')
+        _STATE[field] = namespace[key]
     _CONTRACTS[stage] = values
     expected = _STATE['manifest'].get('stage_settings',{}).get(stage)
     if mode=='snapshot' and expected is not None and values!=expected and not rebuild:
@@ -136,7 +144,8 @@ def canonical_study_mask(root,mode,reconstructed,transform,crs):
 def finish_contracts(root,mode,rebuild):
     """Record the working files separately from the inventory used at startup."""
     root = Path(root)
-    if (root, mode, rebuild) != (_STATE['root'], _STATE['mode'], _STATE['rebuild']):
+    if (type(rebuild) is not bool or (root, mode, rebuild) != (_STATE['root'], _STATE['mode'], _STATE['rebuild'])
+            or recipe_hash(_STATE['repository']) != _STATE['recipe']):
         raise ValueError('Snapshot settings changed during execution')
     records = snapshot_inputs(root)
     working = dict(_STATE['manifest'], schema_version=2, recipe_sha256=_STATE['recipe'],
@@ -145,11 +154,11 @@ def finish_contracts(root,mode,rebuild):
     if mode == 'snapshot':
         check_completed_inputs(_STATE['manifest'], records, rebuild)
         working['release_manifest_sha256'] = snapshot.RELEASE_SHA256
-        destination = _STATE['output'] / 'working_snapshot_manifest.json'
-    else:
+    data = json.dumps(working, indent=2, allow_nan=False).encode('utf-8')
+    provenance.record(_STATE, working, data)
+    if mode == 'refresh':
         # Refresh creates a candidate for independent review, never a new trusted release.
-        destination = root / 'snapshot_manifest.json'
-    destination.write_text(json.dumps(working, indent=2), encoding='utf-8')
+        (root / 'snapshot_manifest.json').write_bytes(data)
 
 
 def migrate_legacy_facilities(root, layer_url):
