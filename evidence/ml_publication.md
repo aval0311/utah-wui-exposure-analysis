@@ -9,17 +9,20 @@ provides the original ZIP and its SHA-256 checksum.
 
 ## Publication scope
 
-The complete validated package is copied byte for byte into `docs/ml/`.
-Its [50-file manifest](../docs/ml/release_manifest.json) and original validation record
-remain intact. The repository README now links to the ML study and describes its results
-and limits. The existing descriptive notebook, dashboard, inputs, code, and analytical
-outputs are unchanged.
+The original publication copied the validated package byte for byte into `docs/ml/`
+and preserved its [50-file manifest](https://github.com/aval0311/utah-wui-exposure-analysis/blob/f7375c9a9ef7406ac076a7098b8c8663e1231e14/docs/ml/release_manifest.json)
+and validation record. The README linked to the ML study and described its results
+and limits. The descriptive notebook, dashboard, inputs, code, and analytical outputs
+were unchanged.
 
 Git attributes disable text conversion inside the immutable ML package so that a Git
 checkout preserves its checksums on Windows as well as other platforms. `docs/.nojekyll`
 serves the package as static files, preserving the original Markdown, JSON, and other
-download paths. The root [repository manifest](../release_file_checksums.json) covers
-tracked publication files as stored by Git; the ML package has its own byte-level manifest.
+download paths.
+
+The [repository manifest for the original ML publication](https://github.com/aval0311/utah-wui-exposure-analysis/blob/f7375c9a9ef7406ac076a7098b8c8663e1231e14/release_file_checksums.json)
+covers 212 files at commit `f7375c9`. The [later October 16 manifest](history/2026-10-16-4977792/release_file_checksums.json)
+covers 225 files at `4977792`, including the historical occurrence timeline.
 
 ## Pre-publication checks
 

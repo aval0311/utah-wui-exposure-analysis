@@ -5,20 +5,20 @@
       "sha256": "aa6a5459e5a7f3cd9150f868b87d635d672742fcbc860f9c57b026225ed7636e"
     },
     "data/annual_metrics.csv": {
-      "bytes": 20270,
-      "sha256": "9c1e5b9eb816c4fe722b1e973946dfe6c124d32d11f4a9f05a9f61580b86032f"
+      "bytes": 20197,
+      "sha256": "3cc9fb71ae3a7537a2899f2dd7aed9b6044881c0ebf62860d8ca25c7deb2d2c0"
     },
     "data/county_mean_annual_metrics.csv": {
-      "bytes": 2511,
-      "sha256": "d51a67b329150e5462bb9515cc848e3de058ab1eb51b48c5ded0cbd928afc9ba"
+      "bytes": 2486,
+      "sha256": "a52763352bdaa3f9881525a32743f7bfcbba13d11d5a30e0192116e15786942d"
     },
     "data/method_comparison.csv": {
-      "bytes": 1173,
-      "sha256": "84f9d9069a982d2b36a475fcda924e33a7b3ef0c21bd667b1c1de2f5cf519024"
+      "bytes": 1164,
+      "sha256": "f330047dfa55b4c8986c90bcdb3f7909ea73995363bc39940401af9b38ce416c"
     },
     "data/provenance.json": {
-      "bytes": 1848,
-      "sha256": "06a6f38609801df6f3ec12c8e96d9405605f0fc98fdd34c2a9983bac990fc6c5"
+      "bytes": 1807,
+      "sha256": "7ee23c3474365d0b76c2af661a1e0f901198b0e4abd5233ed7b833fbb3b73104"
     },
     "index.html": {
       "bytes": 12996,

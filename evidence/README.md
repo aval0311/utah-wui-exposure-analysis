@@ -11,6 +11,29 @@ They identify the accepted run and the scope of each check.
 - publication_revision_review.md: changes made in response to the publication audit.
 - reference/serial_reference.json: retained independent serial implementation used for current comparison.
 
+## File checksums
+
+To verify a package, use its manifest from the same commit. Resolve each path relative
+to the manifest's directory and compare the SHA-256 hash of the file as stored in Git.
+
+- [ML case study](../docs/ml/release_manifest.json)
+- [Historical occurrence timeline](../docs/history/manifest.json)
+- [Forecasting website](../docs/forecasting/manifest.json)
+- [Forecasting code and source evidence](../forecasting_code/manifest.json)
+- [Dashboard libraries and assets](../docs/assets/vendor/SOURCES.json)
+
+The forecasting website uses LF line endings for its three CSVs. The original CSVs
+in the [code ZIP](../docs/forecasting/downloads/forecasting_code_v1.zip) use CRLF.
+The website manifest checks the published copies. The `source_sha256` values in
+[provenance.json](../docs/forecasting/data/provenance.json) identify the source files
+in the ZIP. The ZIP stores `verification.json` as `evidence/original_verification.json`
+under `forecasting_code/`.
+
+The [October 16, 2026 repository manifest](history/2026-10-16-4977792/release_file_checksums.json)
+lists 225 files from [commit `4977792`](https://github.com/aval0311/utah-wui-exposure-analysis/commit/4977792a9873713b0f6bab386716e5c4ad889e34).
+It excludes itself. Its paths are relative to the repository root at that commit.
+Use this manifest only for that snapshot.
+
 ## Retained evidence
 
 benchmark_summary.json, benchmark_runs/, benchmark_comparisons/, step4_report.txt,
