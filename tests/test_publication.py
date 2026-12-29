@@ -137,7 +137,10 @@ class PublicationTests(unittest.TestCase):
         new = json.loads((self.target / NOTEBOOK).read_bytes())
         for a, b in zip(old["cells"], new["cells"], strict=True):
             if a["id"] == "release-summary":
-                self.assertIn(summary, "".join(b["source"]))
+                # The README follows checkout line endings, while notebook cells use LF.
+                readme_summary = summary.replace("\r\n", "\n")
+                notebook_summary = "".join(b["source"]).replace("\r\n", "\n")
+                self.assertIn(readme_summary, notebook_summary)
             else:
                 self.assertEqual(a, b)
 
