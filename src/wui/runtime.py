@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import snapshot
+from . import coordinates, snapshot
 from .snapshot import (
     REQUIRED_TABULAR_VECTOR_SOURCES, check_completed_inputs,
     recipe_hash, sha256, snapshot_inputs, verify_snapshot,
@@ -54,6 +54,9 @@ def analytical_network_guard():
 def initialize_run(repository, override, mode, rebuild):
     if mode not in {'snapshot','refresh'}:
         raise ValueError('DATA_MODE must be snapshot or refresh.')
+    # Same check as the CLI, repeated in the process that will run the notebook.
+    # Run before workspace creation, metadata localization or cache access.
+    coordinate_report = coordinates.check_coordinates()
     selected = override or os.environ.get('WUI_PROJECT_ROOT')
     root = Path(selected).expanduser().resolve() if selected else Path(repository).resolve()
     manifest_path = root/'snapshot_manifest.json'
@@ -86,6 +89,8 @@ def initialize_run(repository, override, mode, rebuild):
     _CONTRACTS.clear()
     output = root/'outputs'/'publication'/f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{uuid.uuid4().hex[:8]}"
     output.mkdir(parents=True,exist_ok=False)
+    (output / 'coordinate_preflight.json').write_text(
+        json.dumps(coordinate_report, indent=2) + '\n', encoding='utf-8')
     _STATE.update(root=root, output=output, recipe=recipe, manifest=manifest, mode=mode, rebuild=rebuild)
     return root,output,{'manifest_sha256': initial_digest}
 

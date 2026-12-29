@@ -33,6 +33,34 @@ Facility totals describe 1,823 source records at 1,682 distinct positions.
 The 117 shared positions include facilities that may serve different functions.
 A repeated name and location warrants source review before changing any counts.
 
+## Coordinate controls
+
+The [startup check](../src/wui/coordinates.py) tests the WGS 84 to NAD83
+conversion used for the three-county vector analysis. It expects the inverse
+of NAD83 to WGS 84 (1), EPSG operation 1188, followed by UTM zone 12N.
+It also checks the reverse path through pyproj and GeoPandas.
+
+The [executed notebook](../notebooks/utah_wui_exposure_analysis.ipynb)
+shows five Census geometry starts and the first five facility points in
+projected meters (original cells 49 and 91). Their geographic coordinates
+come from October 15 source copies checked against the published features.
+These copies differ from the v3 file hashes. The check allows 0.0005 m per
+axis for the notebook's three decimal places. A separate Washington County
+boundary vertex extends coverage to the third county. Its projected value
+was derived with operation (1).
+
+The [accepted run](current_run_manifest.json) uses the frozen 15,475,232-cell
+study mask. With the verified county geometry, operation (1) reproduced the
+15,475,218-cell reconstruction and all 208 differing cells. Operation (50)
+with the Utah grid reproduced the frozen mask exactly. These comparisons
+support the operation choices. The original execution did not record the
+operation IDs. The vector check neither regenerates the mask nor requires
+the grid.
+
+The historical grid comparison used `us_noaa_uthpgn.tif` (7,715 bytes,
+SHA-256 `bcfa3dcb9f0e09093c3040ba5d0ea6f46d97b9eff105fdb4d7545044b27da774`).
+The grid is excluded from this repository.
+
 ## Notebook revisions
 
 The notebook hash in [static checks](static_publication_checks.json) and

@@ -27,6 +27,28 @@ Snapshot verification requires Python 3.14.7 because the analytical recipe
 uses Python's syntax tree representation. The [publication checks](../RELEASE_HANDOFF.md)
 can run separately with Python 3.12 or later.
 
+## Coordinate checks
+
+From the repository root, test the activated analytical environment without
+downloading the snapshot or creating a run.
+
+```sh
+python -B scripts/check_snapshot.py --coordinates-only
+```
+
+The full snapshot check and the notebook repeat this test in their own
+processes. Before writing to the workspace, the notebook checks the forward
+and reverse transformations between WGS 84 (EPSG:4326) and NAD83 / UTM zone 12N
+(EPSG:26912). Snapshot, rebuild and refresh runs all use these checks.
+
+The check turns off PROJ grid downloads for this process and its future workers.
+Refresh can still request source data. A local grid or a cached transformer
+can change the operation even with downloads disabled. If the check fails,
+activate a clean copy of the pinned environment, check its PROJ search paths
+and restart the kernel. Avoid changing shared GIS installations or deleting
+grids. A passing check covers the [vector controls](../evidence/README.md#coordinate-controls)
+at startup. Full input verification and the saved study mask remain separate.
+
 ## Verify and execute
 
 1. Compare the downloaded archive's size and SHA-256 with the archive record.

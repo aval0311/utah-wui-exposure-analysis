@@ -28,11 +28,20 @@ checks. The recipe fingerprint depends on Python's syntax tree representation.
 The publication checks above are independent of the scientific environment.
 
 ```sh
+python -B scripts/check_snapshot.py --coordinates-only
+python -B -m unittest discover -s tests -p test_coordinate_preflight.py -v
 python -B -m unittest discover -s tests -p test_snapshot_integrity.py -v
 python -B scripts/verify_snapshot_policy.py
 ```
 
-These tests check the repository inventory and exercise failures with small
+The [coordinate check](data/README.md#coordinate-checks) runs without the
+archive. Confirm the ten historical controls and separate Washington check pass.
+The notebook repeats the check before workspace writes. On a successful start,
+the new run folder contains `coordinate_preflight.json` with the observed
+operations, library versions and control counts. Keep this local record with
+the run. It describes startup conditions and cannot certify later layer results.
+
+The tests also check the repository inventory and exercise failures with small
 fixtures. To verify the actual data, use the [snapshot guide](data/README.md)
 and run `python -B scripts/check_snapshot.py ../workspace` on the extracted
 v3 archive. The checker and notebook compare the workspace to the reviewed
