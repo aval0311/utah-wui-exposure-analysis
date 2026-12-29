@@ -1,6 +1,7 @@
 """Exercise the exporter with public fixtures and a small stand-in for the run HTML."""
 
 import contextlib
+import csv
 import hashlib
 import io
 import json
@@ -14,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "src")]
 import export_publication as export
-from wui.publication import DASHBOARD, END, NOTEBOOK, START, select_run
+from wui.publication import COLUMNS, DASHBOARD, END, NOTEBOOK, START, check_tables, parse_table, select_run
 from wui.publication_site import PAGES, check_pages, read_file, reviewed_site
 
 
@@ -25,6 +26,167 @@ def inventory(directory):
 
 def write_json(path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
+
+
+class AnalyticalValidationTests(unittest.TestCase):
+    """Check the v3 relationships independently of staging and the hosted dashboard."""
+
+    def setUp(self):
+        self.tables = {
+            name: parse_table(name, (ROOT / "outputs/tables" / f"{name}.csv").read_text(encoding="utf-8-sig"))
+            for name in COLUMNS
+        }
+        self.evidence = {
+            name: json.loads((ROOT / "evidence" / f"current_{name}.json").read_bytes())
+            for name in ("run_manifest", "hpc_result", "historical_occurrence_selection", "sensitivity_weights")
+        }
+        self.manifest = self.evidence["run_manifest"]
+        self.hpc = self.evidence["hpc_result"]
+
+    def rejected(self, message):
+        with self.assertRaisesRegex(ValueError, message):
+            check_tables(self.tables, self.evidence)
+
+    def test_exposure_limits_counts_and_percentages(self):
+        row = self.tables["county_exposure"][0]
+        for key, bad in (("EST_ACS_POP_EXPOSED", "2500000"), ("EST_ACS_HOUSING_EXPOSED", "9999999"),
+                         ("TOTAL_ACS_POPULATION", "0"), ("EXPOSED_BLOCK_GROUPS", "2.5"),
+                         ("WUI_INTERSECTION_COUNT", "3.1"), ("PERCENT_ACS_POP_EXPOSED", "0.39"),
+                         ("PERCENT_ACS_HOUSING_EXPOSED", "0.35")):
+            with self.subTest(key=key), patch.dict(row, {key: bad}):
+                self.rejected(key)
+
+    def test_exposure_rounding_and_zero_denominators(self):
+        row = self.tables["county_exposure"][0]
+        row.update(TOTAL_ACS_POPULATION="300.0", EST_ACS_POP_EXPOSED="1", PERCENT_ACS_POP_EXPOSED="0.33",
+                   TOTAL_ACS_HOUSING_UNITS="0", EST_ACS_HOUSING_EXPOSED="0", PERCENT_ACS_HOUSING_EXPOSED="0")
+        check_tables(self.tables, self.evidence)
+        row["PERCENT_ACS_HOUSING_EXPOSED"] = "0.01"
+        self.rejected("PERCENT_ACS_HOUSING_EXPOSED")
+
+    def test_facility_groups_and_optional_run_total(self):
+        rows = self.tables["facility_proximity"]
+        for group in ("Unknown type", rows[1]["FACILITY_TYPE"]):
+            with self.subTest(group=group), patch.dict(rows[0], FACILITY_TYPE=group):
+                self.rejected("facility groups")
+        with patch.dict(rows[0], {"Inside High-Risk WUI": "1.5"}):
+            self.rejected("whole count")
+        total = sum(int(v) for row in rows for k, v in row.items() if k != "FACILITY_TYPE")
+        self.manifest["facility_count"] = total
+        check_tables(self.tables, self.evidence)
+        self.manifest["facility_count"] += 1
+        self.rejected("facilities")
+
+    def test_coverage_area_counts_and_shares(self):
+        for table, percent in (("hazard_coverage", "STUDY_AREA_PERCENT"),
+                               ("county_hazard_coverage", "COUNTY_PERCENT"),
+                               ("county_hls_observation_support", "COUNTY_PERCENT")):
+            row = self.tables[table][0]
+            for key, value in (("PIXELS", "0.5"), ("AREA_KM2", "0.001"), (percent, "99.8")):
+                with self.subTest(table=table, field=key), patch.dict(row, {key: value}):
+                    self.rejected(key)
+        self.manifest["study_mask"]["study_pixels"] += 1
+        self.rejected("hazard_coverage.csv")
+
+    @staticmethod
+    def redistribute(rows, counts):
+        for row, n in zip(rows, counts, strict=True):
+            row.update(PIXELS=str(n), AREA_KM2=str(n * 0.0009), COUNTY_PERCENT=str(100 * n / sum(counts)))
+
+    def test_county_categories_must_reconcile_even_when_local_shares_are_correct(self):
+        rows = self.tables["county_hazard_coverage"][:5]
+        counts = [int(r["PIXELS"]) for r in rows]
+        counts[0] -= 1
+        counts[1] += 1
+        self.redistribute(rows, counts)
+        self.rejected("regional total")
+
+    def test_support_uses_separate_county_totals_and_allows_empty_bins(self):
+        rows = self.tables["county_hls_observation_support"][:3]
+        total = sum(int(r["PIXELS"]) for r in rows)
+        high = int(rows[2]["PIXELS"])
+        self.redistribute(rows, [0, total - high, high])
+        check_tables(self.tables, self.evidence)
+        self.redistribute(rows, [0, total - high + 1, high])
+        self.rejected("observation support")
+        self.redistribute(rows, [0, total, 0])
+        self.rejected("too few supported pixels")
+
+    def test_history_definition_dates_and_raster_validity(self):
+        row = self.tables["historical_occurrence_summary"][0]
+        cases = {"INCIDENT_TYPE": "RX", "START_UTC": "1995-01-01T00:00:00Z",
+                 "END_UTC_EXCLUSIVE": "2000-01-01T00:00:00Z", "PERIMETER_RECORDS": "99",
+                 "VALID_PIXELS": "1", "VALID_OUTSIDE_STUDY_AREA": "2", "MEAN": "nan", "PATH": "wrong.tif"}
+        cases.update(dict.fromkeys(("FILE_EXISTS", "GRID_VALID", "STRUCTURE_VALID", "VALID"), "False"))
+        for key, value in cases.items():
+            with self.subTest(field=key), patch.dict(row, {key: value}):
+                self.rejected("historical_occurrence_summary.csv")
+
+    def test_agreeing_history_records_can_still_be_inconsistent(self):
+        selection = self.manifest["historical_selection"]
+        self.evidence["historical_occurrence_selection"] = selection
+        for field in ("selected_outside_counties", "excluded_non_wildfire_records",
+                      "wildfire_records_outside_period", "source_records"):
+            with self.subTest(field=field), patch.dict(selection, {field: selection[field] + 1}):
+                self.rejected("disagree|rectangle")
+        selection["last_selected_discovery_utc"] = selection["end_utc_exclusive"]
+        self.rejected("exclusive end")
+
+    def test_sensitivity_sample_bounds_and_baseline(self):
+        rows = self.tables["weight_sensitivity"]
+        baseline = next(r for r in rows if r["SCENARIO"] == "Baseline")
+        for key, value in (("MEAN_ABSOLUTE_SCORE_CHANGE", "0.01"), ("TOP_QUINTILE_JACCARD", "0.5"),
+                           ("CLASS_AGREEMENT_PERCENT", "99"), ("SAMPLE_PIXELS", "100.5")):
+            with self.subTest(field=key), patch.dict(baseline, {key: value}):
+                self.rejected(key)
+        for n in (99, 150001):
+            for row in rows:
+                row["SAMPLE_PIXELS"] = str(n)
+            self.rejected("SAMPLE_PIXELS")
+
+    def test_sensitivity_overlap_and_sample_consistency(self):
+        row = self.tables["weight_sensitivity"][1]
+        for key, value in (("TOP_QUINTILE_JACCARD", "2.0"), ("MEAN_ABSOLUTE_SCORE_CHANGE", "1.2"),
+                           ("SAMPLE_PIXELS", str(int(row["SAMPLE_PIXELS"]) + 1))):
+            with self.subTest(field=key), patch.dict(row, {key: value}):
+                self.rejected(key)
+
+    def test_sensitivity_checks_weights_even_when_their_sum_is_one(self):
+        equal = self.evidence["sensitivity_weights"]["Equal weights"]
+        for value in (True, -0.1, 0.5, float("nan")):
+            with self.subTest(value=value), patch.dict(equal, fuel_hazard=value):
+                self.rejected("weight")
+        equal.update(fuel_hazard=0.2, slope_hazard=2 / 6 - 0.2)
+        self.rejected("Equal weights")
+        del self.tables["weight_sensitivity"], self.evidence["sensitivity_weights"]
+        self.manifest["weights"]["fuel_hazard"] = 0
+        self.rejected("weight sum")
+
+    def test_component_paths_and_hashes_must_identify_the_recorded_inputs(self):
+        inputs = self.hpc["current_inputs"]
+        for change in ({"sha256": "0" * 64}, {"path": "absent.tif"}):
+            with self.subTest(change=change), patch.dict(inputs["fuel_hazard"], change):
+                self.rejected("HPC input fuel_hazard")
+        inputs["slope_hazard"], inputs["aspect_hazard"] = inputs["aspect_hazard"], inputs["slope_hazard"]
+        self.rejected("HPC input")
+
+    def test_inventory_must_be_unique_and_include_all_rasters(self):
+        records = self.manifest["files"]
+        records.append(records[0])
+        self.rejected("Duplicate run inventory")
+        records.pop()
+        for path in self.hpc["outputs"].values():
+            remaining = [item for item in records if item["path"] != path]
+            with self.subTest(path=path), patch.dict(self.manifest, files=remaining):
+                self.rejected("missing from run inventory")
+
+    def test_rasterio_and_dask_share_execution_checks(self):
+        self.manifest["engine"] = self.hpc["engine"] = "rasterio"
+        self.hpc.pop("workers", None)
+        self.hpc.pop("stages", None)
+        check_tables(self.tables, self.evidence)
+        self.hpc["execution_mode"] = "benchmark"
+        self.rejected("scope")
 
 
 class PublicationTests(unittest.TestCase):
@@ -59,8 +221,10 @@ class PublicationTests(unittest.TestCase):
         self.dashboard = self.run / "dashboard" / (DASHBOARD + ".html")
         raw = b"<!DOCTYPE html><html><body>Standalone run only</body></html>"
         self.dashboard.write_bytes(raw)
-        self.manifest["files"] = [{"path": self.dashboard.relative_to(self.workspace).as_posix(),
-                                   "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}]
+        # Keep the real component and raster records. Only the standalone HTML is a stand-in.
+        path = self.dashboard.relative_to(self.workspace).as_posix()
+        record, = [item for item in self.manifest["files"] if item["path"] == path]
+        record.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
         write_json(self.run / "run_manifest.json", self.manifest)
 
     def invoke(self, *args):
@@ -180,6 +344,19 @@ class PublicationTests(unittest.TestCase):
         self.dashboard.write_bytes(b"<!DOCTYPE html><html><body>Standalone run only</body></html>")
         (self.run / "county_exposure.csv").write_bytes(b"COUNTY_NAME\n")
         self.rejected("county_exposure.csv")
+
+    def test_impossible_estimate_stops_dry_run_and_stage_without_writes(self):
+        path = self.run / "county_exposure.csv"
+        rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
+        row = next(r for r in rows if r["COUNTY_NAME"] == "Salt Lake County")
+        row["EST_ACS_POP_EXPOSED"] = "2500000"
+        with path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows(rows)
+        message = "Salt Lake County: EST_ACS_POP_EXPOSED 2,500,000 exceeds TOTAL_ACS_POPULATION"
+        self.rejected(message, "--dry-run")
+        self.rejected(message, "--stage", self.target)
 
     def test_mixed_run_evidence_and_incomplete_tables_fail(self):
         hpc = self.run / "hpc_result.json"

@@ -16,14 +16,50 @@ START = "<!-- RELEASE_RESULTS_START -->"
 END = "<!-- RELEASE_RESULTS_END -->"
 FIGURES = ("county_exposure", "facility_proximity", "hazard_overview", "county_coverage_diagnostics")
 COLUMNS = {
-    "county_exposure": "COUNTY_NAME EST_ACS_POP_EXPOSED EST_ACS_HOUSING_EXPOSED PERCENT_ACS_POP_EXPOSED",
+    "county_exposure": ("COUNTY_NAME TOTAL_ACS_POPULATION TOTAL_ACS_HOUSING_UNITS EXPOSED_BLOCK_GROUPS "
+                        "EST_ACS_POP_EXPOSED EST_ACS_HOUSING_EXPOSED EXPOSED_AREA_KM2 WUI_INTERSECTION_COUNT "
+                        "PERCENT_ACS_POP_EXPOSED PERCENT_ACS_HOUSING_EXPOSED"),
     "county_hazard_coverage": "COUNTY CATEGORY PIXELS AREA_KM2 COUNTY_PERCENT",
     "county_hls_observation_support": "COUNTY INDEX SUPPORT PIXELS AREA_KM2 COUNTY_PERCENT",
     "facility_proximity": "FACILITY_TYPE",
     "hazard_coverage": "CATEGORY PIXELS AREA_KM2 STUDY_AREA_PERCENT",
-    "historical_occurrence_summary": "OCCURRENCE_RECORDS COUNTY_OCCURRENCE_RECORDS",
-    "weight_sensitivity": "SCENARIO SAMPLE_PIXELS CLASS_AGREEMENT_PERCENT TOP_QUINTILE_JACCARD",
+    "historical_occurrence_summary": (
+        "COMPONENT_ID OCCURRENCE_RECORDS COUNTY_OCCURRENCE_RECORDS INCIDENT_TYPE START_UTC END_UTC_EXCLUSIVE "
+        "PERIMETER_RECORDS PRIMARY_OUTPUT PATH FILE_EXISTS GRID_VALID STRUCTURE_VALID "
+        "VALID_PIXELS VALID_OUTSIDE_STUDY_AREA MINIMUM MAXIMUM MEAN VALID"),
+    "weight_sensitivity": ("SCENARIO SAMPLE_PIXELS MEAN_ABSOLUTE_SCORE_CHANGE "
+                           "CLASS_AGREEMENT_PERCENT TOP_QUINTILE_JACCARD"),
 }
+
+# Publication v3 uses a 30 m grid. Codes 1–5 follow the notebook's coverage order.
+PIXEL_KM2 = 30 ** 2 / 1_000_000
+COVERAGE = (
+    "Confirmed nonburnable (excluded by policy)",
+    "Missing or unrecognized FBFM40 class",
+    "Burnable: insufficient NDVI or NDMI observations",
+    "Burnable: missing another required component",
+    "Valid modeled burnable land",
+)
+SUPPORT = ("No valid observations", "1–2 observations", "At least 3 observations")
+COMPONENT_FILES = {
+    "fuel_hazard": "composite_fuel_hazard_score.tif",
+    "fuel_dryness": "vegetation_dryness_hazard_score.tif",
+    "slope_hazard": "slope_hazard.tif",
+    "aspect_hazard": "aspect_hazard.tif",
+    "historical_fire_likelihood": "historical_fire_likelihood.tif",
+    "human_ignition_potential": "human_ignition_potential.tif",
+}
+COMPONENTS = COMPONENT_FILES.keys()
+RASTERS = {
+    "normalized_hazard": "rasters/composite_fire_hazard_normalized.tif",
+    "continuous_index_1_10": "rasters/composite_fire_hazard_index_1_10.tif",
+    "hazard_class": "rasters/composite_fire_hazard_class.tif",
+    "coverage_reason": "composite_coverage_reason.tif",
+}
+FACILITIES = {"Emergency Shelters", "Fire Stations", "Hospitals and Medical Facilities",
+              "Police and Sheriff Stations", "Public Schools"}
+DISTANCES = {"Inside High-Risk WUI", "Within 1 Mile of WUI",
+             "More Than 1 Mile and Within 5 Miles", "More Than 5 Miles from WUI"}
 
 
 def select_run(workspace, explicit=None):
@@ -70,68 +106,300 @@ def validate_run(run, manifest):
     return {"path": path, "bytes": len(data), "sha256": records[0]["sha256"]}
 
 
+def count(value, field):
+    """Accept whole counts, including CSV totals written with a .0 suffix."""
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+(?:\.0+)?", value):
+        return int(value.partition(".")[0])
+    raise ValueError(f"{field}: expected a nonnegative whole count, got {value!r}")
+
+
+def match(value, expected, field):
+    # Allow floating-point roundoff in computed areas, shares and weights.
+    if isinstance(value, bool) or not math.isclose(float(value), expected, rel_tol=1e-10, abs_tol=1e-10):
+        raise ValueError(f"{field}: got {value!r}, expected {expected:g}")
+
+
 def parse_table(name, content):
     reader = csv.DictReader(io.StringIO(content, newline=""), strict=True)
     header = reader.fieldnames or []
     rows = list(reader)
-    if (not rows or len(header) != len(set(header)) or set(COLUMNS[name].split()) - set(header)
-            or any(None in r or not all(r.values()) for r in rows)):
+    missing = set(COLUMNS[name].split()) - set(header)
+    if missing:
+        raise ValueError(f"{name}.csv missing columns: {', '.join(sorted(missing))}")
+    if (not rows or len(header) != len(set(header))
+            or any(None in row or not all(row.values()) for row in rows)):
         raise ValueError(f"Invalid or empty table {name}.csv")
-    if name == "facility_proximity":
-        required = {"FACILITY_TYPE", "Inside High-Risk WUI", "Within 1 Mile of WUI",
-                    "More Than 1 Mile and Within 5 Miles", "More Than 5 Miles from WUI"}
-        if set(header) != required or len({r["FACILITY_TYPE"] for r in rows}) != 5 or len(rows) != 5:
-            raise ValueError("Expected five facility groups and four proximity classes")
-    for row in rows:
+    labels = {"COUNTY", "COUNTY_NAME", "CATEGORY", "SCENARIO", "INDEX", "SUPPORT", "FACILITY_TYPE"}
+    for line, row in enumerate(rows, start=2):
         for key, value in row.items():
-            if key in ("COUNTY", "COUNTY_NAME", "CATEGORY", "SCENARIO", "INDEX", "SUPPORT", "FACILITY_TYPE"):
+            if key in labels:
                 if any(c in value for c in "\r\n|<>"):
                     raise ValueError(f"Unexpected label in {name}.csv")
             elif name != "historical_occurrence_summary":
-                number = float(value)
+                try:
+                    number = float(value)
+                except ValueError:
+                    raise ValueError(f"{name}.csv row {line}: invalid {key} {value!r}") from None
                 if not math.isfinite(number) or number < 0 or ("PERCENT" in key and number > 100):
-                    raise ValueError(f"Invalid {key} in {name}.csv")
+                    raise ValueError(f"{name}.csv row {line}: invalid {key} {value!r}")
     return rows
+
+
+def check_exposure(rows):
+    counties = [row["COUNTY_NAME"] for row in rows]
+    if sorted(counties) != ["Salt Lake County", "Utah County", "Washington County"]:
+        raise ValueError("Expected one exposure row per study county")
+    for row in rows:
+        label = f"county_exposure.csv {row['COUNTY_NAME']}"
+        groups = count(row["EXPOSED_BLOCK_GROUPS"], f"{label} EXPOSED_BLOCK_GROUPS")
+        intersections = count(row["WUI_INTERSECTION_COUNT"], f"{label} WUI_INTERSECTION_COUNT")
+        if groups > intersections or (not groups and float(row["EXPOSED_AREA_KM2"]) > 0):
+            raise ValueError(f"{label}: EXPOSED_BLOCK_GROUPS conflicts with intersections or exposed area")
+        for kind, denominator in (("POP", "TOTAL_ACS_POPULATION"), ("HOUSING", "TOTAL_ACS_HOUSING_UNITS")):
+            estimate = f"EST_ACS_{kind}_EXPOSED"
+            percent = f"PERCENT_ACS_{kind}_EXPOSED"
+            exposed = count(row[estimate], f"{label} {estimate}")
+            total = count(row[denominator], f"{label} {denominator}")
+            if exposed and not groups:
+                raise ValueError(f"{label}: {estimate} must be zero without exposed block groups")
+            if exposed > total:
+                raise ValueError(f"{label}: {estimate} {exposed:,} exceeds {denominator} {total:,}")
+            # The notebook sums rounded block-group estimates, then rounds the share to two decimals.
+            share = exposed / total * 100 if total else 0
+            match(row[percent], round(share * 100) / 100, f"{label} {percent}")
+    return [name.removesuffix(" County") for name in counties]
+
+
+def check_facilities(rows, manifest):
+    if (set(rows[0]) != DISTANCES | {"FACILITY_TYPE"} or len(rows) != len(FACILITIES)
+            or {r["FACILITY_TYPE"] for r in rows} != FACILITIES):
+        raise ValueError("facility_proximity.csv: expected five facility groups and four proximity classes")
+    total = sum(count(row[key], f"facility_proximity.csv {row['FACILITY_TYPE']} {key}")
+                for row in rows for key in DISTANCES)
+    # Older v3 manifests have no independent facility count. Never use a prior site's total.
+    if "facility_count" in manifest and total != count(manifest["facility_count"], "facility_count"):
+        raise ValueError(f"facility_proximity.csv: {total} facilities, run reports {manifest['facility_count']}")
+
+
+def check_processing(manifest, hpc):
+    """Cross-check the recorded evidence without requiring the original raster files."""
+    if (hpc["status"] != "passed" or hpc["engine"] != manifest["engine"]
+            or hpc["execution_mode"] != manifest["execution_scope"]):
+        raise ValueError("HPC result and run manifest disagree on status, engine or scope")
+    if utc_time(hpc["completed_utc"], "HPC completion") > utc_time(manifest["completed_utc"], "run completion"):
+        raise ValueError("HPC completion is later than run completion")
+    inventory = {}
+    for record in manifest["files"]:
+        path = record["path"]
+        if path in inventory:
+            raise ValueError(f"Duplicate run inventory path: {path}")
+        if (not path or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
+                or not count(record["bytes"], f"{path} bytes")):
+            raise ValueError(f"Invalid run inventory record for {path}")
+        inventory[path] = record["sha256"]
+
+    inputs = hpc["current_inputs"]
+    if set(inputs) != COMPONENTS or len({r["path"] for r in inputs.values()}) != len(COMPONENTS):
+        raise ValueError("HPC inputs must identify six distinct hazard components")
+    for component, record in inputs.items():
+        path = record["path"]
+        if (path.rsplit("/", 1)[-1] != COMPONENT_FILES[component]
+                or path not in inventory or inventory[path] != record["sha256"]):
+            raise ValueError(f"HPC input {component}: path or SHA-256 differs from run inventory for {path}")
+    outputs = hpc["outputs"]
+    if set(outputs) != set(RASTERS):
+        raise ValueError("HPC outputs must identify all four rasters")
+    for key, suffix in RASTERS.items():
+        expected = f"outputs/publication/{manifest['run_id']}/{suffix}"
+        if outputs[key] != expected:
+            raise ValueError(f"HPC output {key} has an incorrect path or belongs to a different run")
+        if expected not in inventory:
+            raise ValueError(f"HPC output missing from run inventory: {expected}")
+
+
+def check_partition(rows, field, labels, percent, context, expected_total=None):
+    """Verify one complete partition of a study or county grid."""
+    if len(rows) != len(labels) or {r[field] for r in rows} != set(labels):
+        raise ValueError(f"{context}: incomplete or duplicate {field} labels")
+    pixels = {r[field]: count(r["PIXELS"], f"{context} {r[field]} PIXELS") for r in rows}
+    total = sum(pixels.values())
+    if not total or (expected_total is not None and total != expected_total):
+        raise ValueError(f"{context}: {total} pixels, expected {expected_total or 'a positive total'}")
+    for row in rows:
+        label = row[field]
+        n = pixels[label]
+        match(row["AREA_KM2"], n * PIXEL_KM2, f"{context} {label} AREA_KM2")
+        match(row[percent], 100 * n / total, f"{context} {label} {percent}")
+    match(math.fsum(float(r[percent]) for r in rows), 100, f"{context} sum of {percent}")
+    return pixels
+
+
+def check_coverage(tables, counties, manifest, hpc):
+    # Use the canonical mask. A reconstruction can differ at the study boundary.
+    study = count(manifest["study_mask"]["study_pixels"], "study_pixels")
+    regional = check_partition(tables["hazard_coverage"], "CATEGORY", COVERAGE, "STUDY_AREA_PERCENT",
+                               "hazard_coverage.csv", study)
+    recorded = check_partition(manifest["coverage_categories"], "CATEGORY", COVERAGE, "STUDY_AREA_PERCENT",
+                               "run manifest coverage", study)
+    counts = [count(n, "HPC coverage_counts") for n in hpc["coverage_counts"]]
+    if regional != recorded or counts != [0] + [regional[k] for k in COVERAGE] or not counts[-1]:
+        raise ValueError("Coverage counts differ from the completed run or no modeled pixels remain")
+
+    coverage = tables["county_hazard_coverage"]
+    support = tables["county_hls_observation_support"]
+    # The notebook retains a separate row group for unassigned boundary pixels when present.
+    boundary = "Study-area boundary (unassigned)"
+    groups = set(counties)
+    if any(row["COUNTY"] == boundary for row in coverage):
+        groups.add(boundary)
+    if {r["COUNTY"] for r in coverage} != groups:
+        raise ValueError("Incomplete county coverage breakdown")
+    if {(r["COUNTY"], r["INDEX"]) for r in support} != {(c, i) for c in groups for i in ("NDVI", "NDMI")}:
+        raise ValueError("Incomplete county observation support")
+    totals = dict.fromkeys(COVERAGE, 0)
+    for county in sorted(groups):
+        county_pixels = check_partition(
+            [r for r in coverage if r["COUNTY"] == county], "CATEGORY", COVERAGE, "COUNTY_PERCENT",
+            f"county_hazard_coverage.csv county coverage for {county}")
+        for key, n in county_pixels.items():
+            totals[key] += n
+        # Burnable pixels in codes 4 and 5 require adequate support in both indices.
+        total = sum(county_pixels.values())
+        required = county_pixels[COVERAGE[3]] + county_pixels[COVERAGE[4]]
+        low_support = 0
+        for index in ("NDVI", "NDMI"):
+            bins = check_partition(
+                [r for r in support if r["COUNTY"] == county and r["INDEX"] == index],
+                "SUPPORT", SUPPORT, "COUNTY_PERCENT",
+                f"county_hls_observation_support.csv observation support for {county} {index}", total)
+            if bins[SUPPORT[2]] < required:
+                raise ValueError(f"{county} {index}: too few supported pixels for the reported coverage")
+            low_support += total - bins[SUPPORT[2]]
+        # Low support in either index suffices for code 3. Their overlap is unknown.
+        if county_pixels[COVERAGE[2]] > low_support:
+            raise ValueError(f"{county}: insufficient-observation coverage exceeds both low-support counts")
+    for key, n in totals.items():
+        if n != regional[key]:
+            raise ValueError(f"County coverage for {key}: {n} pixels, regional total {regional[key]}")
+    return counts[-1]
+
+
+def utc_time(value, field):
+    stamp = datetime.fromisoformat(value)
+    if stamp.utcoffset() != timedelta(0):
+        raise ValueError(f"{field}: expected a UTC timestamp")
+    return stamp
+
+
+def check_history(rows, manifest, selection, modeled, input_path):
+    if len(rows) != 1 or selection != manifest["historical_selection"]:
+        raise ValueError("Historical selection records disagree")
+    row = rows[0]
+    name = "historical_occurrence_summary.csv"
+    if (row["INCIDENT_TYPE"] != "WF" or row["COMPONENT_ID"] != "HISTORICAL_FIRE_LIKELIHOOD"
+            or selection["event_definition"] != "recorded wildfire ignition; IncidentTypeCategory=WF"):
+        raise ValueError(f"{name}: expected the wildfire component and INCIDENT_TYPE WF")
+    start = utc_time(selection["start_utc_inclusive"], "start_utc_inclusive")
+    end = utc_time(selection["end_utc_exclusive"], "end_utc_exclusive")
+    first = utc_time(selection["first_selected_discovery_utc"], "first_selected_discovery_utc")
+    last = utc_time(selection["last_selected_discovery_utc"], "last_selected_discovery_utc")
+    if (utc_time(row["START_UTC"], "START_UTC") != start
+            or utc_time(row["END_UTC_EXCLUSIVE"], "END_UTC_EXCLUSIVE") != end
+            or not start <= first <= last < end):
+        raise ValueError(f"{name}: dates disagree with the inclusive start or exclusive end of the selection")
+
+    types = {k: count(v, f"source_incident_types {k}") for k, v in selection["source_incident_types"].items()}
+    source = count(selection["source_records"], "source_records")
+    other = count(selection["excluded_non_wildfire_records"], "excluded_non_wildfire_records")
+    excluded = sum(count(selection[k], k) for k in (
+        "wildfire_records_with_missing_dates", "wildfire_records_outside_period",
+        "wildfire_records_in_period_with_invalid_geometry", "eligible_records_outside_rectangle"))
+    rectangle = count(selection["selected_rectangle_records"], "selected_rectangle_records")
+    inside = count(selection["selected_inside_counties"], "selected_inside_counties")
+    outside = count(selection["selected_outside_counties"], "selected_outside_counties")
+    if (sum(types.values()) != source or types.get("WF") != source - other
+            or other + excluded + rectangle != source):
+        raise ValueError(f"{name}: source records, incident types and wildfire exclusions disagree")
+    if not rectangle or inside + outside != rectangle:
+        raise ValueError(f"{name}: inside and outside county counts do not match the rectangle")
+    for key, expected in (("OCCURRENCE_RECORDS", rectangle), ("COUNTY_OCCURRENCE_RECORDS", inside),
+                          ("PERIMETER_RECORDS", count(manifest["mtbs_perimeters_used"], "mtbs_perimeters_used"))):
+        if count(row[key], key) != expected:
+            raise ValueError(f"{name} {key}: got {row[key]}, expected {expected}")
+
+    for key in ("FILE_EXISTS", "GRID_VALID", "STRUCTURE_VALID", "VALID"):
+        if row[key] != "True":
+            raise ValueError(f"{name}: expected {key} to be True")
+    for key in ("PRIMARY_OUTPUT", "PATH"):
+        if row[key].removeprefix("<WORKSPACE>/") != input_path:
+            raise ValueError(f"{name} {key} differs from the historical HPC input")
+    valid = count(row["VALID_PIXELS"], "VALID_PIXELS")
+    if (not modeled <= valid <= count(manifest["study_mask"]["study_pixels"], "study_pixels")
+            or count(row["VALID_OUTSIDE_STUDY_AREA"], "VALID_OUTSIDE_STUDY_AREA")):
+        raise ValueError(f"{name}: invalid raster pixel counts for the study mask")
+    low, mean, high = (float(row[k]) for k in ("MINIMUM", "MEAN", "MAXIMUM"))
+    # Match the float32 tolerance in the notebook's normalized raster check.
+    if not -1e-6 <= low <= mean <= high <= 1 + 1e-6:
+        raise ValueError(f"{name}: inconsistent normalized raster MINIMUM, MEAN or MAXIMUM")
+
+
+def check_weights(weights, scenario):
+    if set(weights) != COMPONENTS:
+        raise ValueError(f"{scenario}: expected six hazard component weights")
+    for key, value in weights.items():
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError(f"{scenario} {key}: invalid weight {value!r}")
+    match(math.fsum(weights.values()), 1, f"{scenario} weight sum")
+
+
+def check_sensitivity(rows, scenarios, baseline, modeled):
+    half = baseline.copy()
+    half["historical_fire_likelihood"] *= 0.5
+    total = math.fsum(half.values())
+    expected = {
+        "Baseline": baseline,
+        "Equal weights": dict.fromkeys(COMPONENTS, 1 / len(COMPONENTS)),
+        "Half history influence, renormalized": {key: value / total for key, value in half.items()},
+    }
+    if (set(scenarios) != set(expected) or len(rows) != len(expected)
+            or {r["SCENARIO"] for r in rows} != set(expected)):
+        raise ValueError("Sensitivity scenarios disagree with the three notebook scenarios")
+    sample = count(rows[0]["SAMPLE_PIXELS"], "SAMPLE_PIXELS")
+    if not 100 <= sample <= min(150_000, modeled):
+        raise ValueError(f"weight_sensitivity.csv: invalid SAMPLE_PIXELS {sample} for {modeled} modeled pixels")
+    for row in rows:
+        scenario = row["SCENARIO"]
+        label = f"weight_sensitivity.csv {scenario}"
+        check_weights(scenarios[scenario], scenario)
+        for component, weight in expected[scenario].items():
+            match(scenarios[scenario][component], weight, f"{scenario} {component} weight")
+        if count(row["SAMPLE_PIXELS"], f"{label} SAMPLE_PIXELS") != sample:
+            raise ValueError(f"{label}: inconsistent SAMPLE_PIXELS across scenarios")
+        if float(row["MEAN_ABSOLUTE_SCORE_CHANGE"]) > 1 + 2e-6:
+            raise ValueError(f"{label}: MEAN_ABSOLUTE_SCORE_CHANGE exceeds the normalized score range")
+        if not 0 <= float(row["TOP_QUINTILE_JACCARD"]) <= 1:
+            raise ValueError(f"{label}: TOP_QUINTILE_JACCARD must be between 0 and 1")
+        if scenario == "Baseline":
+            for key, value in (("MEAN_ABSOLUTE_SCORE_CHANGE", 0), ("CLASS_AGREEMENT_PERCENT", 100),
+                               ("TOP_QUINTILE_JACCARD", 1)):
+                match(row[key], value, f"{label} {key}")
 
 
 def check_tables(tables, evidence):
     manifest = evidence["run_manifest"]
     hpc = evidence["hpc_result"]
-    if hpc["status"] != "passed" or hpc["engine"] != manifest["engine"]:
-        raise ValueError("HPC result and run manifest disagree")
-    outputs = hpc["outputs"]
-    if (set(outputs) != {"normalized_hazard", "continuous_index_1_10", "hazard_class", "coverage_reason"}
-            or any(not p.startswith(f"outputs/publication/{manifest['run_id']}/") for p in outputs.values())):
-        raise ValueError("HPC output paths belong to a different run")
-    counties = [r["COUNTY_NAME"] for r in tables["county_exposure"]]
-    if sorted(counties) != ["Salt Lake County", "Utah County", "Washington County"]:
-        raise ValueError("Expected one exposure row per study county")
-    coverage = tables["hazard_coverage"]
-    names = [name.removesuffix(" County") for name in counties]
-    categories = [(r["COUNTY"], r["CATEGORY"]) for r in tables["county_hazard_coverage"]]
-    if sorted(categories) != sorted((c, r["CATEGORY"]) for c in names for r in coverage):
-        raise ValueError("Incomplete county coverage breakdown")
-    support = [(r["COUNTY"], r["INDEX"], r["SUPPORT"]) for r in tables["county_hls_observation_support"]]
-    bins = ("No valid observations", "1–2 observations", "At least 3 observations")
-    if sorted(support) != sorted((c, i, b) for c in names for i in ("NDVI", "NDMI") for b in bins):
-        raise ValueError("Incomplete county observation support")
-    if [int(r["PIXELS"]) for r in coverage] != hpc["coverage_counts"][1:]:
-        raise ValueError("Coverage counts differ from the completed run")
-    for row, record in zip(coverage, manifest["coverage_categories"], strict=True):
-        if row["CATEGORY"] != record["CATEGORY"] or not all(
-                math.isclose(float(row[k]), record[k]) for k in ("PIXELS", "AREA_KM2", "STUDY_AREA_PERCENT")):
-            raise ValueError("Coverage table differs from the run manifest")
-    selection = manifest["historical_selection"]
-    history = tables["historical_occurrence_summary"]
-    if (selection != evidence["historical_occurrence_selection"] or len(history) != 1
-            or int(history[0]["OCCURRENCE_RECORDS"]) != selection["selected_rectangle_records"]
-            or int(history[0]["COUNTY_OCCURRENCE_RECORDS"]) != selection["selected_inside_counties"]):
-        raise ValueError("Historical selection records disagree")
+    check_processing(manifest, hpc)
+    counties = check_exposure(tables["county_exposure"])
+    check_facilities(tables["facility_proximity"], manifest)
+    modeled = check_coverage(tables, counties, manifest, hpc)
+    check_history(tables["historical_occurrence_summary"], manifest, evidence["historical_occurrence_selection"],
+                  modeled, hpc["current_inputs"]["historical_fire_likelihood"]["path"])
+    check_weights(manifest["weights"], "Run manifest")
     if "weight_sensitivity" in tables:
-        scenarios = [r["SCENARIO"] for r in tables["weight_sensitivity"]]
-        if (sorted(scenarios) != sorted(evidence["sensitivity_weights"])
-                or evidence["sensitivity_weights"].get("Baseline") != manifest["weights"]):
-            raise ValueError("Sensitivity scenarios disagree")
+        check_sensitivity(tables["weight_sensitivity"], evidence["sensitivity_weights"],
+                          manifest["weights"], modeled)
 
 
 def release_summary(manifest, tables):
@@ -166,7 +434,8 @@ def release_summary(manifest, tables):
         lines.append(f"| {row['CATEGORY']} | {float(row['STUDY_AREA_PERCENT']):.2f} |")
     lines.extend(["", "County panels are polygon-masked. Nonburnable land and missing observations have separate exclusion categories."])
     if sensitivity:
-        lines.extend(["", f"Sensitivity uses **{int(sensitivity[0]['SAMPLE_PIXELS']):,}** modeled sample pixels.", ""])
+        sample = count(sensitivity[0]["SAMPLE_PIXELS"], "SAMPLE_PIXELS")
+        lines.extend(["", f"Sensitivity uses **{sample:,}** modeled sample pixels.", ""])
         for row in sensitivity:
             if row["SCENARIO"] != "Baseline":
                 lines.append(
