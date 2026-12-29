@@ -43,8 +43,10 @@ class MLPublicationTests(unittest.TestCase):
         cls.addClassCleanup(scratch.cleanup)
         cls.base = Path(scratch.name).resolve()
         cls.repo = cls.base / "review checkout"
-        for name in ("docs", "scripts", "src", ARCHIVE):
+        for name in ("docs", "scripts", "src", "outputs/tables", ARCHIVE):
             shutil.copytree(ROOT / name, cls.repo / name, ignore=shutil.ignore_patterns("__pycache__"))
+        inventory_path = "evidence/dashboard_inventory.json"
+        shutil.copyfile(ROOT / inventory_path, cls.repo / inventory_path)
         cls.ml = cls.repo / "docs/ml"
         cls.cli = cls.repo / "scripts/build_ml_presentation.py"
 

@@ -87,6 +87,8 @@ def main(argv=None, *, repository=None):
         print("Proposed changes:", ", ".join(review["changed"]) or "none")
         if not review["sensitivity_included"]:
             print("Sensitivity was omitted. Review any prior sensitivity files separately.")
+        if "dashboard_reconciliation" in review:
+            print(review["status"])
         if review["changed"]:
             print("Review the README headline, saved notebook outputs and map layers against this run.")
         print("The site is a reference copy. No release was published.")

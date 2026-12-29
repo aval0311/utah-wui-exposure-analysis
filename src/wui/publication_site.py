@@ -8,9 +8,9 @@ from html.parser import HTMLParser
 from pathlib import PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
+from .dashboard import INVENTORY, LAYERS, TABLES, check_dashboard
+
 PAGES = ("", "ml/", "history/", "forecasting/")
-POLYGONS = ("salt-lake", "utah", "washington", "wui", "exposure")
-POINTS = ("fire", "hospitals", "police", "schools", "shelters")
 BUNDLES = ("assets/app.js", "assets/performance.css", "assets/vendor/leaflet.js",
            "assets/vendor/leaflet.css", "assets/vendor/leaflet.markercluster.js",
            "assets/vendor/MarkerCluster.css", "assets/vendor/MarkerCluster.Default.css")
@@ -52,13 +52,18 @@ class Page(HTMLParser):
         self.links = []
         self.resources = set()
         self.ids = set()
+        self.inputs = {}
         self.feed(content.decode("utf-8"))
         self.close()
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
         if "id" in attrs:
+            if attrs["id"] in self.ids and attrs["id"].startswith(("wui-", "map_")):
+                raise ValueError(f"Duplicate dashboard id {attrs['id']}")
             self.ids.add(attrs["id"])
+            if tag == "input":
+                self.inputs[attrs["id"]] = attrs
         if tag == "nav" and "portfolio-phase-nav" in attrs.get("class", "").split():
             self.menus += 1
             self.nav = True
@@ -102,11 +107,12 @@ def check_pages(site):
         raise ValueError("Missing dashboard script or stylesheet reference")
     app = site["assets/app.js"].decode("utf-8")
     maps = [key for key in home.ids if re.fullmatch(r"map_[0-9a-f]+", key)]
-    if len(maps) != 1 or maps[0] not in app or "assets/hazard.png" not in app or "assets/data/" not in app:
+    if len(maps) != 1 or maps[0] not in app:
         raise ValueError("The dashboard and split asset loader do not match")
+    return home
 
 
-def reviewed_site(repository, *, ml_index=None):
+def reviewed_site(repository, *, ml_index=None, inventory=None):
     """Verify all four pages, optionally using a freshly rendered ML entry page."""
     docs = repository / "docs"
     if docs.is_symlink() or docs.is_junction():
@@ -133,21 +139,9 @@ def reviewed_site(repository, *, ml_index=None):
             site[path] = data
 
     # These ten layers are fetched on demand and invisible to an HTML link checker.
-    for layer in POLYGONS + POINTS:
+    for layer in LAYERS:
         name = f"assets/data/{layer}.json"
         site[name] = read_file(docs, name)
-        data = json.loads(site[name])
-        if layer in POLYGONS:
-            if data.get("type") != "FeatureCollection":
-                raise ValueError(f"Invalid polygon layer {name}")
-            data = data.get("features")
-        if not isinstance(data, list) or not data:
-            raise ValueError(f"Empty or invalid layer {name}")
-        if layer in POLYGONS:
-            if any(row.get("type") != "Feature" or not row.get("geometry") for row in data):
-                raise ValueError(f"Invalid feature in {name}")
-        elif any(len(row.get("position", [])) != 2 for row in data):
-            raise ValueError(f"Invalid point in {name}")
     # A changed release layout requires review. Never silently drop or copy extra files.
     actual = {p.relative_to(docs).as_posix() for p in docs.rglob("*")
               if p.is_file() and "__pycache__" not in p.parts}
@@ -156,5 +150,9 @@ def reviewed_site(repository, *, ml_index=None):
         actual.add("ml/index.html")
     if actual != site.keys():
         raise ValueError(f"Unreviewed site inventory: {sorted(actual ^ site.keys())}")
-    check_pages(site)
+    home = check_pages(site)
+    if inventory is None:
+        inventory = json.loads(read_file(repository, INVENTORY))
+    tables = {key: read_file(repository, "outputs/tables/" + key) for key in TABLES}
+    check_dashboard(site, home, inventory, tables)
     return {"docs/" + name: data for name, data in site.items()}

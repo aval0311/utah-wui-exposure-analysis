@@ -7,6 +7,7 @@ import math
 import re
 from datetime import datetime, timedelta
 
+from .dashboard import INVENTORY, TABLES
 from .publication_site import check_png, digest, read_file, reviewed_site
 from .runtime import portable
 
@@ -515,7 +516,8 @@ def prepare(repository, workspace, run):
 
     summary = release_summary(manifest, tables)
     files.update(summaries(repository, manifest, summary))
-    site = reviewed_site(repository)
+    inventory = json.loads(read_file(repository, INVENTORY))
+    site = reviewed_site(repository, inventory=inventory)
     changed = []
     for path, data in files.items():
         prior = read_file(repository, path)
@@ -538,6 +540,13 @@ def prepare(repository, workspace, run):
         "reference_site": {"version": "split-assets", "path": "docs/index.html",
                            "bytes": len(entry), "sha256": digest(entry), "files": len(site)},
     }
+    # Keep new analytical runs reviewable without certifying a previous map as current.
+    differences = sorted(set(changed) & {"outputs/tables/" + name for name in TABLES})
+    if differences or inventory["run_id"] != run.name:
+        review["status"] = "Review only. Dashboard reconciliation required before publication."
+        review["dashboard_reconciliation"] = {
+            "required": True, "reference_run_id": inventory["run_id"], "changed_tables": differences,
+        }
     files.update(site)
     files["review.json"] = (json.dumps(review, indent=2, allow_nan=False) + "\n").encode()
     return files, review

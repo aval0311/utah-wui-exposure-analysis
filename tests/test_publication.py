@@ -197,7 +197,7 @@ class PublicationTests(unittest.TestCase):
         cls.project = Path(temporary.name).resolve() / "project"
         for directory in ("docs", "outputs/dashboard", "outputs/tables", "images"):
             shutil.copytree(ROOT / directory, cls.project / directory)
-        for name in ("README.md", NOTEBOOK, "evidence/release_validation.json",
+        for name in ("README.md", NOTEBOOK, "evidence/dashboard_inventory.json", "evidence/release_validation.json",
                      "evidence/release_validation.md", "evidence/current_run_manifest.json",
                      "evidence/current_historical_occurrence_selection.json",
                      "evidence/current_hpc_result.json", "evidence/current_sensitivity_weights.json"):
@@ -252,6 +252,25 @@ class PublicationTests(unittest.TestCase):
             yield
         finally:
             path.write_bytes(original)
+
+    def test_changed_results_stage_with_explicit_dashboard_hold(self):
+        table = self.run / "facility_proximity.csv"
+        original = table.read_bytes()
+        table.write_bytes(original.replace(b"Shelters,1,37,", b"Shelters,2,36,"))
+        self.assertIn("Dashboard reconciliation required", self.invoke("--stage", self.target))
+        review = json.loads((self.target / "review.json").read_bytes())
+        self.assertEqual(review["dashboard_reconciliation"], {
+            "required": True, "reference_run_id": self.manifest["run_id"],
+            "changed_tables": ["outputs/tables/facility_proximity.csv"],
+        })
+        self.assertEqual(inventory(self.project / "docs"), inventory(self.target / "docs"))
+
+    def test_different_reference_run_requires_review_even_when_tables_match(self):
+        path = "evidence/dashboard_inventory.json"
+        record = json.loads((self.project / path).read_bytes())
+        record["run_id"] = "20261012T180540Z_deadbeef"
+        with self.replace(path, json.dumps(record).encode()):
+            self.assertIn("Dashboard reconciliation required", self.invoke("--dry-run"))
 
     def test_default_and_explicit_dry_runs_are_read_only(self):
         before = inventory(self.project), inventory(self.base)

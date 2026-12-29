@@ -12,7 +12,7 @@ publication checks use the standard library. They need neither the analytical
 snapshot nor a network connection.
 
 ```sh
-python -B -m unittest discover -s tests -p test_publication.py -v
+python -B -m unittest discover -s tests -p "test*publication*.py" -v
 python -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
@@ -44,6 +44,54 @@ and the reviewed site before writing. It reads back every file in a temporary
 directory before renaming that directory to the requested path. Verification
 rebuilds the proposal in memory and detects missing, unexpected or changed files.
 There is no in-place update or deployment command.
+
+## Verify the dashboard
+
+The publication exporter and hosted ML build check the reviewed site in the
+checkout. The [dashboard inventory](evidence/dashboard_inventory.json) ties the
+entry page, loader, stylesheet, hazard image and ten JSON files to a reviewed
+run. Web assets must match byte for byte. The two CSV checksums normalize
+Windows line endings to LF. The offline ML build stays independent of the site.
+
+The standard checks also validate layer controls, coordinate order, polygon
+rings, IDs, exposure classes and marker details. Block group results must agree
+with county totals. The area comparison allows 0.005 km² per rounded exposed
+block group and another 0.005 km² for the county total. Facility counts must
+agree in every proximity band for each type. Displayed distances are rounded.
+
+If the proposed run ID or either source table changes, the exporter marks
+`dashboard_reconciliation.required` in `review.json`. The proposal remains
+available for comparison. Both checks below stop on a flagged review copy.
+Compare the new analysis with the reference map and rebuild affected layers
+separately. Review the new site, counts, colors, overlay and table hashes
+together before updating the inventory on a branch. Repeating the checks with
+an updated inventory alone cannot establish that the map represents a new run.
+
+After verifying a stage, run both independent checks against the same copy.
+Omit `--site ../wui-review/docs` to test the checkout instead.
+
+```sh
+python -B scripts/verify_dashboard_geography.py --site ../wui-review/docs
+python -B -m unittest discover -s tests -p test_dashboard_geography.py -v
+node scripts/verify_dashboard_browser.cjs --site ../wui-review/docs
+```
+
+- The geography check uses Shapely 2 from the analytical environment. It checks
+  topology, county placement, positive-area WUI intersections and each
+  facility's county, block group and WUI status. It reports boundary differences
+  when a polygon extends over an outline but each part's interior sample falls
+  within the stated county or counties. Review shared locations against source
+  records before changing counts. This check does not recompute distances.
+- The browser check uses Node.js 20 or later with Playwright and Chromium.
+  Use an existing installation or install Playwright in a separate tools
+  directory with `npm install playwright` and `npx playwright install chromium`.
+  Set `NODE_PATH` to that directory's `node_modules` when it is outside the
+  checkout. Set `CHROME_PATH` to use an installed Chrome executable instead.
+  The check serves the dashboard on localhost under its GitHub Pages path.
+  It checks six window sizes, rendered colors, counts, popups, controls and
+  hazard image decoding. It also tests a failed request, retry and a layer
+  switched off while loading. External basemap requests are deliberately
+  blocked to check the outage message. Check live tiles after deployment.
 
 ## Review the proposal
 

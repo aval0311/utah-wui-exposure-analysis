@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "run_id": "20261012T180540Z_eb3fdcb7",
+  "assets": {
+    "index.html": {
+      "bytes": 40923,
+      "sha256": "b0c6deeb508b4731d93b9566e985a51c31525eb781a2b0124de1c0ecf79685ce"
+    },
+    "assets/app.js": {
+      "bytes": 74576,
+      "sha256": "33bba7e8094ffd8fb650399639df4f029e18ae475b50eb6cce1f50c4d01a4a87"
+    },
+    "assets/performance.css": {
+      "bytes": 1194,
+      "sha256": "3fad3dc5e9a801ecb8567a44ec6690211b82bd7389222c87e6187eca69754731"
+    }
+  },
+  "layers": {
+    "salt-lake": {
+      "count": 1,
+      "bytes": 279532,
+      "sha256": "10a28c522b3cbf031e0ecf85966f67156ae0f5aee235be82727f2c1a1b371546"
+    },
+    "utah": {
+      "count": 1,
+      "bytes": 514867,
+      "sha256": "e5b7068889547654f106364158d35689a574de92a1ec6f671360be99d814387c"
+    },
+    "washington": {
+      "count": 1,
+      "bytes": 63096,
+      "sha256": "7fcf1ccc59869e56b7dc4c3e0c1aeec52bcae042ff88d68d3e1d937e38d21f80"
+    },
+    "exposure": {
+      "count": 1240,
+      "bytes": 10172263,
+      "sha256": "33b3619226c5d6d9b67c49221dced3943695d0314382717ddb8e42b31416d0bd"
+    },
+    "wui": {
+      "count": 391,
+      "bytes": 1760440,
+      "sha256": "c297a9596dc115b72128a527854ecc8ddc8302957125087de7d33a9d7a9da706"
+    },
+    "fire": {
+      "count": 151,
+      "bytes": 672797,
+      "sha256": "87e4f65f52c750062f0f1a26a6b61de30bf48aebf48cd1e95956857371f25f6a"
+    },
+    "hospitals": {
+      "count": 553,
+      "bytes": 2457323,
+      "sha256": "c705efc2b7fe1bf08f87b6cfbf53aaa865f99b5f80ab624bab7c131334600b9d"
+    },
+    "police": {
+      "count": 89,
+      "bytes": 396664,
+      "sha256": "dba1384f555740bacda0499032fd6841cf18cab60f719adb32e00ede8a83b1c8"
+    },
+    "schools": {
+      "count": 572,
+      "bytes": 2513900,
+      "sha256": "732f92dd3af9425f11b093d6ad7c66af067135cb390c0969a87a9257e8f90c26"
+    },
+    "shelters": {
+      "count": 458,
+      "bytes": 2026148,
+      "sha256": "3fb0f92c5a97510051571960df89749889f0c27be6eee463dff155f6705ce6e9"
+    }
+  },
+  "hazard": {
+    "width": 1192,
+    "height": 1800,
+    "opacity": 0.58,
+    "bounds": [
+      [
+        36.97625858609336,
+        -114.22139953896779
+      ],
+      [
+        40.92651832981672,
+        -110.8552470430477
+      ]
+    ],
+    "bytes": 77216,
+    "sha256": "f5ccabdb72ce492dfe38b5013676274fe594d12d6952a650602a8f4082dd9dab"
+  },
+  "colors": {
+    "No WUI Exposure": "#f7fbff",
+    "Greater Than 0% to 10%": "#fee8c8",
+    "Greater Than 10% to 25%": "#fdbb84",
+    "Greater Than 25% to 50%": "#fc8d59"
+  },
+  "tables": {
+    "county_exposure.csv": "413e9eb12aaf303ec4a43c349118e3cb16a7bbaccb1306ba8e300a94caef14a1",
+    "facility_proximity.csv": "64bb0548f9e58774693cee5f952c993a86b37df6680f78dcff39e88609989170"
+  }
+}
