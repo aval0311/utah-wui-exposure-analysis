@@ -1,10 +1,13 @@
 """Regression checks for snapshot integrity and network policy."""
 import json, os, socket, sys, tempfile
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
+from wui import snapshot
 from wui.runtime import initialize_run, recipe_hash, sha256, REQUIRED_TABULAR_VECTOR_SOURCES
 
-with tempfile.TemporaryDirectory(prefix='wui-policy-') as temporary:
+# Pin the four-file test inventory in place of the separate release archive.
+with tempfile.TemporaryDirectory(prefix='wui-policy-') as temporary, patch.object(snapshot, 'RELEASE_SHA256'):
     base=Path(temporary)
     assert base.resolve().parent == Path(tempfile.gettempdir()).resolve()
     repo=base/'repo'
@@ -15,7 +18,8 @@ with tempfile.TemporaryDirectory(prefix='wui-policy-') as temporary:
     (workspace/'data/processed').mkdir(parents=True)
     source=workspace/'data/processed/utah_three_county_2020_census_block_groups.gpkg'
     source.write_bytes(b'standin-source')
-    derivative=workspace/'data/processed/derived.tif'
+    derivative=workspace/'data/interim/derived.tif'
+    derivative.parent.mkdir()
     derivative.write_bytes(b'standin-derivative')
     extra=[]
     for name in REQUIRED_TABULAR_VECTOR_SOURCES:
@@ -23,10 +27,15 @@ with tempfile.TemporaryDirectory(prefix='wui-policy-') as temporary:
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_bytes(b'immutable analytical source')
         extra.append((path,'source'))
-    manifest={'recipe_sha256':recipe_hash(repo),'cache_inputs':[
-        {'path':str(p.relative_to(workspace)),'sha256':sha256(p),'role':role}
+    manifest={'schema_version':2,'snapshot_version':'wui-publication-v3','stage_settings':{},
+              'recipe_sha256':recipe_hash(repo),'cache_inputs':[
+        {'path':p.relative_to(workspace).as_posix(),'bytes':p.stat().st_size,'sha256':sha256(p),'role':role}
         for p,role in [(source,'source'),(derivative,'derived'),*extra]]}
     (workspace/'snapshot_manifest.json').write_text(json.dumps(manifest))
+    (repo/'data').mkdir()
+    reference=repo/'data/snapshot_manifest.json'
+    reference.write_bytes((workspace/'snapshot_manifest.json').read_bytes())
+    snapshot.RELEASE_SHA256=sha256(reference)
     first=initialize_run(repo,str(workspace),'snapshot',False)[1]
     second=initialize_run(repo,str(workspace),'snapshot',False)[1]
     assert first!=second and first.is_dir() and second.is_dir()

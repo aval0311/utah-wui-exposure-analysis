@@ -1,5 +1,4 @@
 """Portable paths, snapshot integrity, and release metadata."""
-import ast
 import hashlib
 import ipaddress
 import json
@@ -10,42 +9,17 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import snapshot
+from .snapshot import (
+    REQUIRED_TABULAR_VECTOR_SOURCES, check_completed_inputs,
+    recipe_hash, sha256, snapshot_inputs, verify_snapshot,
+)
+
 CLASS_LABELS = ('Very Low', 'Low', 'Moderate', 'High', 'Very High')
 CLASS_BREAKS = (0.2, 0.4, 0.6, 0.8)
 _CONTRACTS = {}
 _STATE = {}
-REQUIRED_TABULAR_VECTOR_SOURCES = (
-    'data/processed/utah_three_county_acs5_2024_block_groups_processed.csv',
-    'data/raw/fire_hazard/historical_fire/inform_fodr_utah_fire_occurrences_through_2026.geojson',
-)
 
-def require_source_inventory(records):
-    indexed = {r['path'].replace('\\', '/'): r for r in records}
-    if len(indexed) != len(records):
-        raise ValueError('Snapshot inventory contains duplicate paths.')
-    for name in REQUIRED_TABULAR_VECTOR_SOURCES:
-        if name not in indexed or indexed[name].get('role') != 'source':
-            raise ValueError(f'Required analytical source is absent from the checksum inventory: {name}')
-
-
-def sha256(path):
-    h = hashlib.sha256()
-    with Path(path).open('rb') as f:
-        for block in iter(lambda: f.read(8 * 1024 * 1024), b''):
-            h.update(block)
-    return h.hexdigest()
-
-def recipe_hash(repository):
-    nb = json.loads((Path(repository)/'notebooks/utah_wui_exposure_analysis.ipynb').read_text(encoding='utf-8'))
-    parts = [ast.dump(ast.parse(''.join(c['source'])), include_attributes=False)
-             for c in nb['cells'] if c['cell_type']=='code'
-             and 15 <= c.get('metadata',{}).get('original_cell',-1) <= 308
-             and not 110 <= c['metadata']['original_cell'] <= 122]
-    for name in ['history.py', 'diagnostics.py']:
-        helper = Path(repository)/'src/wui'/name
-        if helper.is_file():
-            parts.append(name + '\n' + ast.dump(ast.parse(helper.read_text(encoding='utf-8')), include_attributes=False))
-    return hashlib.sha256('\n'.join(parts).encode()).hexdigest()
 
 def portable(value, root):
     if isinstance(value, Path):
@@ -83,37 +57,23 @@ def initialize_run(repository, override, mode, rebuild):
     selected = override or os.environ.get('WUI_PROJECT_ROOT')
     root = Path(selected).expanduser().resolve() if selected else Path(repository).resolve()
     manifest_path = root/'snapshot_manifest.json'
-    recipe = recipe_hash(repository)
     if mode=='snapshot':
-        if not (root/'data/processed/utah_three_county_2020_census_block_groups.gpkg').is_file():
-            raise FileNotFoundError('Set WUI_PROJECT_ROOT to the workspace containing the snapshot data.')
-        if not manifest_path.is_file():
-            raise FileNotFoundError('The versioned snapshot_manifest.json is required. Unpack the release data package.')
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {}
-        if not manifest.get('cache_inputs'):
-            raise ValueError('The snapshot must include a nonempty input inventory.')
-        if manifest and manifest.get('recipe_sha256')!=recipe and not rebuild:
-            raise ValueError('Analytical code/settings changed. Set REBUILD_DERIVED=True to rebuild from retained sources.')
-        require_source_inventory(manifest['cache_inputs'])
-        for record in manifest.get('cache_inputs',[]):
-            path = (root/record['path']).resolve()
-            if not path.is_relative_to(root):
-                raise ValueError('Snapshot input paths must stay within the selected workspace.')
-            if not path.is_file():
-                raise FileNotFoundError(f"Snapshot input missing: {record['path']}")
-            if (not rebuild or record.get('role')=='source') and sha256(path)!=record['sha256']:
-                raise ValueError(f"Cached analytical input changed: {record['path']}")
+        manifest, initial_digest, recipe = verify_snapshot(repository, root, rebuild=rebuild)
         analytical_network_guard()
     else:
+        recipe = recipe_hash(repository)
         root.mkdir(parents=True,exist_ok=True)
+        initial_digest = sha256(manifest_path) if manifest_path.is_file() else None
         manifest = {}
     # Metadata paths are localized only inside the explicitly selected working copy.
     aliases = manifest.get('path_aliases',[])
     aliases = [*aliases, '<WORKSPACE>']
+    managed = {row['path'] for row in manifest.get('cache_inputs', [])}
     for path in (root/'data').rglob('*'):
         if not path.is_file() or path.suffix.lower() not in {'.json','.csv','.txt'}:
             continue
-        if 'portfolio_http_v1' in path.parts or path.relative_to(root).as_posix() in REQUIRED_TABULAR_VECTOR_SOURCES:
+        name = path.relative_to(root).as_posix()
+        if name in managed or 'portfolio_http_v1' in path.parts or name in REQUIRED_TABULAR_VECTOR_SOURCES:
             continue
         old = path.read_text(encoding='utf-8-sig')
         new = old
@@ -124,10 +84,10 @@ def initialize_run(repository, override, mode, rebuild):
         if new!=old:
             path.write_text(new,encoding='utf-8')
     _CONTRACTS.clear()
-    _STATE.update(root=root,repository=Path(repository),recipe=recipe,manifest=manifest)
     output = root/'outputs'/'publication'/f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}_{uuid.uuid4().hex[:8]}"
     output.mkdir(parents=True,exist_ok=False)
-    return root,output,{'manifest_sha256':sha256(manifest_path) if manifest_path.exists() else None}
+    _STATE.update(root=root, output=output, recipe=recipe, manifest=manifest, mode=mode, rebuild=rebuild)
+    return root,output,{'manifest_sha256': initial_digest}
 
 def cache_contract(root,mode,rebuild,stage,namespace):
     # The recipe covers upstream code and its literals before any cells execute.
@@ -168,33 +128,24 @@ def canonical_study_mask(root,mode,reconstructed,transform,crs):
     print(f"Canonical mask: {info['study_pixels']:,} cells; reconstruction differs at {changed:,} cells.")
     return mask,info
 
-def snapshot_inputs(root):
-    """Hash binary inputs and immutable service records, excluding localized metadata."""
-    root=Path(root)
-    records=[]
-    hls_derived={'aligned_scene_indices','processed_fmask','scaled_reflectance',
-                 'scene_vegetation_indices','temporal_composites','vegetation_dryness_component'}
-    for path in sorted((root/'data').rglob('*')):
-        if not path.is_file():
-            continue
-        parts=set(path.parts)
-        immutable_json=path.suffix=='.json' and bool(parts & {'portfolio_http_v1','stac_items','publication'})
-        if path.suffix.lower() not in {'.tif','.tiff','.gpkg','.zip','.img','.shp','.shx','.dbf','.prj','.geojson'} and not immutable_json and path.relative_to(root).as_posix() not in REQUIRED_TABULAR_VECTOR_SOURCES:
-            continue
-        rel=path.relative_to(root).as_posix()
-        derived=bool(parts & hls_derived) or 'fuel_hazard_component' in parts or rel.startswith(('data/interim/','data/processed/fire_hazard/'))
-        if 'usgs_3dep_1arcsec_dem_tiles' in parts:
-            derived=False
-        records.append({'path':rel,'bytes':path.stat().st_size,
-                        'role':'derived' if derived else 'source','sha256':sha256(path)})
-    return records
-
 def finish_contracts(root,mode,rebuild):
-    root=Path(root)
-    _STATE['manifest'].update(schema_version=2,recipe_sha256=_STATE['recipe'],
-        stage_settings=_CONTRACTS,snapshot_version='wui-publication-v3',
-        path_aliases=[root.as_posix()], cache_inputs=snapshot_inputs(root))
-    (root/'snapshot_manifest.json').write_text(json.dumps(_STATE['manifest'],indent=2),encoding='utf-8')
+    """Record the working files separately from the inventory used at startup."""
+    root = Path(root)
+    if (root, mode, rebuild) != (_STATE['root'], _STATE['mode'], _STATE['rebuild']):
+        raise ValueError('Snapshot settings changed during execution')
+    records = snapshot_inputs(root)
+    working = dict(_STATE['manifest'], schema_version=2, recipe_sha256=_STATE['recipe'],
+                   stage_settings=_CONTRACTS, snapshot_version='wui-publication-v3',
+                   path_aliases=[root.as_posix()], cache_inputs=records)
+    if mode == 'snapshot':
+        check_completed_inputs(_STATE['manifest'], records, rebuild)
+        working['release_manifest_sha256'] = snapshot.RELEASE_SHA256
+        destination = _STATE['output'] / 'working_snapshot_manifest.json'
+    else:
+        # Refresh creates a candidate for independent review, never a new trusted release.
+        destination = root / 'snapshot_manifest.json'
+    destination.write_text(json.dumps(working, indent=2), encoding='utf-8')
+
 
 def migrate_legacy_facilities(root, layer_url):
     """Reconstruct the exact frozen candidate set from complete saved feature batches.

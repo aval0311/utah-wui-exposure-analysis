@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import inspect
 import json
 from pathlib import Path
 import runpy
@@ -15,7 +16,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "src")]
 from build_ml_presentation import ARCHIVE, MANIFEST, build
-from wui.publication_site import Page
+from wui.ml_manifest import hosted_manifest
+from wui.publication_site import Page, reviewed_site
 
 
 def inventory(folder):
@@ -186,20 +188,54 @@ class MLPublicationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build(self.repo, "offline")
 
-    def test_empty_duplicate_and_wrong_version_manifests_fail(self):
-        path = self.ml / MANIFEST
-        data = json.loads(path.read_bytes())
+    def assert_manifest_rejected(self, content, message):
         verify = runpy.run_path(str(self.ml / "viewer.py"))["verify"]
-        for files in ([], [data["files"][0]] * 50):
-            with changed(path, json.dumps({**data, "files": files}).encode()):
-                with self.assertRaisesRegex(ValueError, "50 distinct"):
-                    verify(self.ml)
-                with self.assertRaisesRegex(ValueError, "50 distinct"):
-                    build(self.repo, "hosted")
-        for key in ("version", "notebook_input_sha256"):
-            with changed(path, json.dumps({**data, key: "wrong"}).encode()):
-                with self.assertRaisesRegex(ValueError, key):
-                    build(self.repo, "hosted")
+        with changed(self.ml / MANIFEST, content):
+            for entry, check in (("viewer", lambda: verify(self.ml)),
+                                 ("active notebook", lambda: verify(self.ml, active_notebook=True)),
+                                 ("builder", lambda: build(self.repo, "hosted")),
+                                 ("exporter", lambda: reviewed_site(self.repo))):
+                with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, message):
+                    check()
+
+    def test_standalone_checks_match_builder_and_frozen_inventory(self):
+        standalone = runpy.run_path(str(self.ml / "viewer.py"))["hosted_manifest"]
+        self.assertEqual(inspect.getsource(standalone), inspect.getsource(hosted_manifest))
+        hosted = json.loads((self.ml / MANIFEST).read_bytes())
+        frozen = json.loads((self.repo / ARCHIVE / MANIFEST).read_bytes())
+        # The frozen manifest supplies all original paths and the shared evidence hashes.
+        original = {**hosted, "files": list(reversed(frozen["files"]))}
+        for key in ("version", "schema_version", "hash_algorithm", "notebook_input_sha256"):
+            self.assertEqual(hosted[key], frozen[key])
+        self.assertEqual(hosted_manifest(json.dumps(original)), original)
+
+    def test_hosted_metadata_consistent_across_all_entry_points(self):
+        data = json.loads((self.ml / MANIFEST).read_bytes())
+        for key, value in (("schema_version", True), ("schema_version", 2),
+                           ("hash_algorithm", "SHA-1"), ("notebook_input_sha256", "0" * 64),
+                           ("presentation_target", "offline"), ("presentation_build", {"source_release": "other"})):
+            with self.subTest(key=key, value=value):
+                self.assert_manifest_rejected(json.dumps({**data, key: value}).encode(), key)
+                self.assert_manifest_rejected(json.dumps({k: v for k, v in data.items() if k != key}).encode(), key)
+        duplicate = b'{"version":"other",' + json.dumps(data).encode()[1:]
+        self.assert_manifest_rejected(duplicate, "Duplicate ML manifest key")
+        with changed(self.ml / MANIFEST, duplicate):
+            self.assertEqual(len(build(self.repo, "offline")), 51)
+
+    def test_empty_duplicate_and_wrong_version_manifests_fail(self):
+        data = json.loads((self.ml / MANIFEST).read_bytes())
+        self.assert_manifest_rejected(json.dumps({**data, "version": "1.0.1"}).encode(), "version")
+        rows = data["files"]
+        for files in ([], [rows[0]] * 50, rows[:-1], rows + [rows[0]]):
+            with self.subTest(count=len(files)):
+                self.assert_manifest_rejected(json.dumps({**data, "files": files}).encode(), "50 distinct")
+        for edits, message in (({"path": "../other"}, "Shared ML evidence"),
+                               ({"sha256": "0" * 64}, "Shared ML evidence"),
+                               ({"bytes": True}, "Invalid ML inventory"),
+                               ({"sha256": "invalid"}, "Invalid ML inventory")):
+            with self.subTest(edits=edits):
+                files = [{**rows[0], **edits}, *rows[1:]]
+                self.assert_manifest_rejected(json.dumps({**data, "files": files}).encode(), message)
 
     def test_hosted_notebook_keeps_source_only_execution_check(self):
         verify = runpy.run_path(str(self.ml / "viewer.py"))["verify"]

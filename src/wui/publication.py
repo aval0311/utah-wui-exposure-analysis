@@ -61,9 +61,82 @@ FACILITIES = {"Emergency Shelters", "Fire Stations", "Hospitals and Medical Faci
               "Police and Sheriff Stations", "Public Schools"}
 DISTANCES = {"Inside High-Risk WUI", "Within 1 Mile of WUI",
              "More Than 1 Mile and Within 5 Miles", "More Than 5 Miles from WUI"}
+RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}")
 
 
-def select_run(workspace, explicit=None):
+def _unique_fields(pairs):
+    # Never let a second QA field silently override the first during discovery.
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError(f"Duplicate field {key}")
+        fields[key] = value
+    return fields
+
+
+def _run_inventory(files):
+    inventory = {}
+    if not isinstance(files, list) or not files:
+        raise ValueError("Expected a nonempty files inventory")
+    for index, record in enumerate(files):
+        if not isinstance(record, dict) or not isinstance(record.get("path"), str) or not record["path"]:
+            raise ValueError(f"Invalid files[{index}].path")
+        if type(record.get("bytes")) is not int or record["bytes"] <= 0:
+            raise ValueError(f"Invalid files[{index}].bytes")
+        if not isinstance(record.get("sha256"), str) or not re.fullmatch("[0-9a-f]{64}", record["sha256"]):
+            raise ValueError(f"Invalid files[{index}].sha256")
+        if record["path"] in inventory:
+            raise ValueError(f"Duplicate run inventory path: {record['path']}")
+        inventory[record["path"]] = record["sha256"]
+    return inventory
+
+
+def _invalid_number(value):
+    raise ValueError(f"Invalid JSON number {value}")
+
+
+def _run_manifest(run, *, allow_failed=False):
+    """Only an explicit QA failure permits fallback to an earlier run."""
+    try:
+        raw = read_file(run, "run_manifest.json")
+        info = json.loads(raw, object_pairs_hook=_unique_fields, parse_constant=_invalid_number)
+        if not isinstance(info, dict):
+            raise ValueError("Expected a JSON object")
+        passed = info.get("analytical_qa_passed")
+        if type(passed) is not bool:
+            raise ValueError("analytical_qa_passed must be a boolean analytical QA result")
+        if (passed or "run_id" in info) and (info.get("run_id") != run.name or not RUN_ID.fullmatch(run.name)):
+            raise ValueError("run_id must match the notebook run directory")
+        if not passed:
+            # Failed runs can be recorded before completion metadata exists.
+            if allow_failed:
+                return raw, info
+            raise ValueError("analytical_qa_passed is false (failed analytical QA)")
+        if info.get("coverage_mask_validation_passed") is not True:
+            raise ValueError("coverage_mask_validation_passed must be true")
+        if info.get("data_mode") not in ("snapshot", "refresh"):
+            raise ValueError("Invalid data mode (data_mode)")
+        if info.get("engine") not in ("dask", "rasterio"):
+            raise ValueError("Invalid engine")
+        if info.get("portfolio_version") != "wui_portfolio_publication_v3":
+            raise ValueError("Expected portfolio_version wui_portfolio_publication_v3")
+        if info.get("execution_scope") != "full_pipeline":
+            raise ValueError("Expected execution_scope full_pipeline")
+        elapsed = info.get("elapsed_seconds")
+        if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed <= 0:
+            raise ValueError("Invalid elapsed_seconds")
+        utc_time(info.get("completed_utc"), "completed_utc")
+        if info["data_mode"] == "snapshot":
+            checksum = info.get("snapshot_manifest_sha256")
+            if not isinstance(checksum, str) or not re.fullmatch("[0-9a-f]{64}", checksum):
+                raise ValueError("Invalid snapshot_manifest_sha256")
+        _run_inventory(info.get("files"))
+        return raw, info
+    except (OSError, ValueError, OverflowError) as error:
+        raise ValueError(f"{run.name}/run_manifest.json: {error}") from error
+
+
+def select_run(workspace, explicit=None, *, report=None):
     parent = workspace / "outputs/publication"
     if parent.resolve() != parent or not parent.is_dir():
         raise ValueError(f"Expected a local run directory at {parent}")
@@ -71,31 +144,24 @@ def select_run(workspace, explicit=None):
         run = explicit.resolve(strict=True)
         if run.parent != parent or explicit.is_symlink() or explicit.is_junction():
             raise ValueError("Select a run directly under this workspace's outputs/publication")
+        _run_manifest(run)
         return run
     for run in sorted(parent.iterdir(), reverse=True):
-        if run.is_symlink() or run.is_junction() or not (run / "run_manifest.json").is_file():
+        if run.is_symlink() or run.is_junction() or not run.is_dir():
+            if RUN_ID.fullmatch(run.name):
+                raise ValueError(f"{run.name}: expected a local run directory")
             continue
-        info = json.loads(read_file(run, "run_manifest.json"))
-        if info.get("analytical_qa_passed") is True:
+        if not RUN_ID.fullmatch(run.name) and not (run / "run_manifest.json").exists():
+            continue
+        _, info = _run_manifest(run, allow_failed=True)
+        if info["analytical_qa_passed"]:
             return run
+        if report is not None:
+            report(f"Skipped {run.name}: failed analytical QA.")
     raise ValueError("No run passed analytical QA")
 
 
-def validate_run(run, manifest):
-    if manifest["analytical_qa_passed"] is not True or manifest["coverage_mask_validation_passed"] is not True:
-        raise ValueError("Run must pass analytical QA and coverage validation")
-    if manifest["run_id"] != run.name or not re.fullmatch(r"\d{8}T\d{6}Z_[0-9a-f]{8}", run.name):
-        raise ValueError("Manifest run_id must match the notebook run directory")
-    if manifest["data_mode"] not in ("snapshot", "refresh") or manifest["engine"] not in ("dask", "rasterio"):
-        raise ValueError("Invalid data mode or engine")
-    if manifest["portfolio_version"] != "wui_portfolio_publication_v3" or manifest["execution_scope"] != "full_pipeline":
-        raise ValueError("Expected a completed v3 pipeline run")
-    elapsed = manifest["elapsed_seconds"]
-    completed = datetime.fromisoformat(manifest["completed_utc"])
-    if (completed.utcoffset() != timedelta(0) or type(elapsed) not in (float, int)
-            or not math.isfinite(elapsed) or elapsed <= 0):
-        raise ValueError("Invalid completion time or elapsed seconds")
-
+def _check_run_dashboard(run, manifest):
     # This is the original run artifact, never the source for docs/index.html.
     name = f"dashboard/{DASHBOARD}.html"
     data = read_file(run, name)
@@ -191,15 +257,7 @@ def check_processing(manifest, hpc):
         raise ValueError("HPC result and run manifest disagree on status, engine or scope")
     if utc_time(hpc["completed_utc"], "HPC completion") > utc_time(manifest["completed_utc"], "run completion"):
         raise ValueError("HPC completion is later than run completion")
-    inventory = {}
-    for record in manifest["files"]:
-        path = record["path"]
-        if path in inventory:
-            raise ValueError(f"Duplicate run inventory path: {path}")
-        if (not path or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])
-                or not count(record["bytes"], f"{path} bytes")):
-            raise ValueError(f"Invalid run inventory record for {path}")
-        inventory[path] = record["sha256"]
+    inventory = _run_inventory(manifest.get("files"))
 
     inputs = hpc["current_inputs"]
     if set(inputs) != COMPONENTS or len({r["path"] for r in inputs.values()}) != len(COMPONENTS):
@@ -288,7 +346,10 @@ def check_coverage(tables, counties, manifest, hpc):
 
 
 def utc_time(value, field):
-    stamp = datetime.fromisoformat(value)
+    try:
+        stamp = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{field}: expected a UTC timestamp") from error
     if stamp.utcoffset() != timedelta(0):
         raise ValueError(f"{field}: expected a UTC timestamp")
     return stamp
@@ -486,8 +547,8 @@ def summaries(repository, manifest, summary):
 
 def prepare(repository, workspace, run):
     """Preflight inputs and render an explicit allowlist, entirely in memory."""
-    manifest = json.loads(read_file(run, "run_manifest.json"))
-    dashboard = validate_run(run, manifest)
+    raw, manifest = _run_manifest(run)
+    dashboard = _check_run_dashboard(run, manifest)
     sensitivity = (run / "weight_sensitivity.csv").exists()
     if sensitivity != (run / "sensitivity_weights.json").exists():
         raise ValueError("Sensitivity table and weights must be supplied together")
@@ -499,7 +560,7 @@ def prepare(repository, workspace, run):
         content = read_file(run, name + ".json")
         evidence[name] = json.loads(content)
         files[f"evidence/current_{name}.json"] = content
-    if evidence["run_manifest"] != manifest:
+    if files["evidence/current_run_manifest.json"] != raw:
         raise ValueError("Run manifest changed during preflight")
     for name in COLUMNS:
         if name == "weight_sensitivity" and not sensitivity:

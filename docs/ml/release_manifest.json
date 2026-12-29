@@ -242,8 +242,8 @@
     },
     {
       "path": "viewer.py",
-      "bytes": 3178,
-      "sha256": "0c22deeac26434201e27b4c8d7de9902114a7a10778a8ccb6c4af2636b11e3bf"
+      "bytes": 5541,
+      "sha256": "4421b974818bf5daab0d0050e851f06b0a06c5dcf8ca04a80ba773779ff38b1f"
     },
     {
       "path": "wui_ml_v1_atlas.pdf",

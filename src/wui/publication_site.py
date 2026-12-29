@@ -9,6 +9,7 @@ from pathlib import PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
 from .dashboard import INVENTORY, LAYERS, TABLES, check_dashboard
+from .ml_manifest import hosted_manifest
 
 PAGES = ("", "ml/", "history/", "forecasting/")
 BUNDLES = ("assets/app.js", "assets/performance.css", "assets/vendor/leaflet.js",
@@ -125,7 +126,10 @@ def reviewed_site(repository, *, ml_index=None, inventory=None):
 
     for name in MANIFESTS:
         site[name] = read_file(docs, name)
-        manifest = json.loads(site[name])
+        if name == "ml/release_manifest.json":
+            manifest = hosted_manifest(site[name])
+        else:
+            manifest = json.loads(site[name])
         records = manifest.get("files", manifest)
         entries = records.items() if isinstance(records, dict) else ((r["path"], r) for r in records)
         for relative, record in entries:

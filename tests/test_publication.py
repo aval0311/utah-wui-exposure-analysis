@@ -354,6 +354,48 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(select_run(self.workspace, self.run), self.run)
         self.rejected("directly under", "--run", self.base, "--stage", self.target)
 
+    def test_malformed_newer_run_stops_discovery_without_fallback_or_writes(self):
+        other = self.run.parent / "20261211T123000Z_deadbeef"
+        other.mkdir()
+        path = other / "run_manifest.json"
+        write_json(path, {})
+        self.rejected(f"{other.name}/run_manifest.json: analytical_qa_passed", "--dry-run")
+        self.rejected(f"{other.name}/run_manifest.json: analytical_qa_passed", "--stage", self.target)
+        self.assertIn(self.run.name, self.invoke("--run", self.run))
+        for raw in (b"", b"{", b"null", b"[]", b'{"analytical_qa_passed": false, "invalid": NaN}',
+                    b'{"analytical_qa_passed": true, "analytical_qa_passed": false}'):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertRaisesRegex(ValueError, other.name):
+                    select_run(self.workspace)
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing file run_manifest"):
+            select_run(self.workspace)
+
+    def test_auto_and_explicit_selection_validate_the_same_fields(self):
+        other = self.run.parent / "20261211T123000Z_deadbeef"
+        other.mkdir()
+        candidate = dict(self.manifest, run_id=other.name)
+        for field, bad in (("analytical_qa_passed", 0), ("analytical_qa_passed", "false"),
+                           ("coverage_mask_validation_passed", 1), ("run_id", self.run.name),
+                           ("portfolio_version", "v1"), ("execution_scope", "partial"), ("engine", "other"),
+                           ("completed_utc", "no date"), ("elapsed_seconds", True),
+                           ("snapshot_manifest_sha256", "invalid"), ("files", []), ("files", [None])):
+            with self.subTest(field=field, value=bad):
+                write_json(other / "run_manifest.json", {**candidate, field: bad})
+                for chosen in (None, other):
+                    with self.assertRaisesRegex(ValueError, f"{other.name}.*{field}"):
+                        select_run(self.workspace, chosen)
+
+    def test_only_explicit_qa_failure_permits_reported_fallback(self):
+        other = self.run.parent / "20261211T123000Z_deadbeef"
+        other.mkdir()
+        write_json(other / "run_manifest.json", {"analytical_qa_passed": False})
+        output = self.invoke("--dry-run")
+        self.assertIn(f"Skipped {other.name}: failed analytical QA", output)
+        self.assertIn(f"Run {self.run.name}", output)
+        self.rejected("failed analytical QA", "--run", other, "--stage", self.target)
+
     def test_incomplete_and_invalid_inputs(self):
         (self.run / "sensitivity_weights.json").unlink()
         self.rejected("supplied together")

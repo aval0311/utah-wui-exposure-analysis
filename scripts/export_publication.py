@@ -61,7 +61,7 @@ def stage(target, files):
 def main(argv=None, *, repository=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path, help="Data workspace containing outputs/publication")
-    parser.add_argument("--run", type=Path, help="Run directory (default: latest passed run)")
+    parser.add_argument("--run", type=Path, help="Pin a run directory for release review (default: latest passed run)")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--dry-run", action="store_true", help="Validate without writing (default)")
     action.add_argument("--stage", type=Path, help="Write a verified copy to a new directory")
@@ -73,7 +73,7 @@ def main(argv=None, *, repository=None):
         if args.stage or args.verify_stage:
             target = destination(args.stage or args.verify_stage, repository, workspace,
                                  existing=bool(args.verify_stage))
-        run = select_run(workspace, args.run)
+        run = select_run(workspace, args.run, report=print)
         files, review = prepare(repository, workspace, run)
         if args.stage:
             stage(target, files)

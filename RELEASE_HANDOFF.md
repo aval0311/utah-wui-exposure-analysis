@@ -21,6 +21,33 @@ standalone HTML. Visit [the local dashboard](http://127.0.0.1:8000/) over HTTP.
 Opening the HTML file directly can prevent layers from loading. The browser needs
 internet access for the basemap.
 
+## Verify a v3 snapshot
+
+Use Python 3.14.7 from [environment.yml](environment.yml) for the scientific
+checks. The recipe fingerprint depends on Python's syntax tree representation.
+The publication checks above are independent of the scientific environment.
+
+```sh
+python -B -m unittest discover -s tests -p test_snapshot_integrity.py -v
+python -B scripts/verify_snapshot_policy.py
+```
+
+These tests check the repository inventory and exercise failures with small
+fixtures. To verify the actual data, use the [snapshot guide](data/README.md)
+and run `python -B scripts/check_snapshot.py ../workspace` on the extracted
+v3 archive. The checker and notebook compare the workspace to the reviewed
+[release inventory](data/snapshot_manifest.json), including 526 source files
+and 541 derived files. Keep the archive intact and work in a separate copy.
+
+A normal snapshot run checks the complete file list, sizes, hashes and recipe.
+With `REBUILD_DERIVED=True`, source checks remain mandatory. Missing or changed
+derived products must be regenerated before the run can finish. A rebuild can
+use an edited recipe and requires independent review. Snapshot execution
+preserves the starting manifest and writes `working_snapshot_manifest.json`
+inside the new run directory. This local record can contain workspace paths.
+Keep it outside the public package. A refresh creates a candidate inventory
+for review in its own workspace. It cannot redefine the published v3 baseline.
+
 ## Stage a completed run
 
 Use a separate data workspace. The exporter reads the notebook's completed v3
@@ -34,10 +61,12 @@ python scripts/export_publication.py ../workspace --run ../workspace/outputs/pub
 python scripts/export_publication.py ../workspace --run ../workspace/outputs/publication/RUN_ID --verify-stage ../wui-review
 ```
 
-With no action the exporter runs a dry run. With no `--run` it chooses the latest
-passing run by directory name. Pin the run for repeatable comparisons. Once a
-run is selected, a failed check stops the export. An invalid manifest encountered
-during discovery also stops the search.
+With no action the exporter runs a dry run. For a release, specify the same
+`--run` in each command. This checks only that run. Automatic selection searches
+newest first and reports each run explicitly marked as having failed analytical
+QA. A missing manifest in a run directory, an invalid record or a failed check
+on the selected run stops the export. The ML viewer, builder and site exporter
+also check the hosted release metadata and the 50 expected ML files.
 
 The exporter validates the run, the README markers, the notebook summary cell
 and the reviewed site before writing. It reads back every file in a temporary

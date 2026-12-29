@@ -13,3 +13,6 @@ forecasting_code/** -text
 # Preserve reviewed dashboard asset bytes and validation hashes.
 docs/index.html -text
 docs/assets/** -text
+
+# The analytical release records the SHA-256 of this exact inventory.
+data/snapshot_manifest.json -text

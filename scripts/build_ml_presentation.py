@@ -12,6 +12,7 @@ if __name__ == "__main__":
 
 from export_publication import destination, stage, verify
 from ml_presentation.render import hosted_page, render_page
+from wui.ml_manifest import hosted_manifest
 from wui.publication_site import digest, read_file, reviewed_site
 
 ARCHIVE = "evidence/history/ml-v1.0.0"
@@ -39,13 +40,7 @@ def build(repository, target):
     reference = json.loads(original)
     frozen = inventory(reference)
     manifest = original if offline else read_file(repository, f"docs/ml/{MANIFEST}")
-    current = json.loads(manifest)
-    if not offline and current.get("presentation_target") != "hosted":
-        raise ValueError("Expected the hosted ML manifest")
-    for key in ("version", "hash_algorithm", "notebook_input_sha256"):
-        if current[key] != reference[key]:
-            raise ValueError(f"Unexpected ML manifest field: {key}")
-    expected = inventory(current)
+    expected = frozen if offline else inventory(hosted_manifest(manifest))
     shared = frozen.keys() - ORIGINAL_TEXT - {"index.html"}
     if expected.keys() != frozen.keys() or any(expected[p] != frozen[p] for p in shared):
         raise ValueError("Shared ML evidence must match the original release")
