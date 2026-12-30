@@ -82,6 +82,37 @@ async function checkPolygons(page, enabled) {
   assert.deepEqual(counts, Object.fromEntries(enabled.map(id => [id, inventory.layers[id].count])));
 }
 
+// Use Leaflet's bound renderers, including features outside the initial extent.
+async function checkBlockMeasurements(page) {
+  const small = await page.evaluate(() => {
+    const small = [];
+    const fields = element => Object.fromEntries(Array.from(element.querySelectorAll('tr'),
+      row => [row.cells[0].textContent.trim(), row.cells[1].textContent.trim()]));
+    dashboardMap.eachLayer(group => {
+      if (!(group instanceof L.GeoJSON) || !group.getLayers()[0]?.feature.properties.GEOID20) return;
+      group.eachLayer(layer => {
+        const p = layer.feature.properties;
+        const popup = fields(group.getPopup().getContent()(layer));
+        const tooltip = fields(group.getTooltip().getContent()(layer));
+        const percent = 'Block Group Area in WUI (%):';
+        const area = popup['Block Group Area in WUI (km²):'];
+        if (popup[percent] !== p.PERCENT_WUI.toLocaleString() || tooltip[percent] !== popup[percent] ||
+            popup['WUI Area Exposure Class:'] !== p.WUI_EXPOSURE_CLASS ||
+            popup['Estimated Exposed Population in Block Group:'] !== p.EST_ACS_POP_EXPOSED.toLocaleString() ||
+            popup['Estimated Housing Units Exposed:'] !== p.EST_ACS_HOUSING_EXPOSED.toLocaleString()) {
+          throw Error('Incorrect block group measurements for ' + p.GEOID20);
+        }
+        if (area === 'Less than 0.01 km²') small.push(p.GEOID20);
+        else if (area !== p.EXPOSED_AREA_KM2.toLocaleString()) {
+          throw Error('Incorrect area for ' + p.GEOID20);
+        }
+      });
+    });
+    return small.sort();
+  });
+  assert.deepEqual(small, ['490351128311', '490532705023', '490532707022', '490532716002']);
+}
+
 async function checkOverlay(page) {
   await input(page, 'hazard').check();
   const image = page.locator('img.leaflet-image-layer');
@@ -137,13 +168,13 @@ async function checkPending(page, url) {
 }
 
 // Find a visible SVG feature rather than assuming a fixed screen coordinate.
-async function featureDetails(page, facility) {
-  const point = await page.waitForFunction(facility => {
+async function featureDetails(page, facility, expected) {
+  const point = await page.waitForFunction(({ facility, name }) => {
     const rect = dashboardMap.getContainer().getBoundingClientRect();
     const candidates = new Set();
     dashboardMap.eachLayer(layer => {
       if (facility ? layer instanceof L.CircleMarker : layer.feature?.properties.GEOID20) {
-        candidates.add(layer.getElement());
+        if (!name || layer.getTooltip().getContent().includes(name + ' |')) candidates.add(layer.getElement());
       }
     });
     for (let y = rect.top + 80; y < rect.bottom - 80; y += 24) {
@@ -159,7 +190,7 @@ async function featureDetails(page, facility) {
         if (document.elementFromPoint(x, y) === el) return { x, y };
       }
     }
-  }, facility);
+  }, { facility, name: expected?.name });
   const { x, y } = await point.jsonValue();
   await page.mouse.move(x, y);
   const hasText = facility ? /Hospitals\/Medical Facilities/ : /Block Group GEOID/;
@@ -170,13 +201,19 @@ async function featureDetails(page, facility) {
   const chooser = popup.locator('.wui-facility-chooser button').first();
   if (facility && await chooser.isVisible()) await chooser.click();
   assert.match(await popup.innerText(), facility ? /Facility Type/ : /Block Group GEOID/);
+  if (expected) {
+    assert.equal((await popup.locator('h4').innerText()).trim(), expected.name);
+    assert.equal(await popup.getByText(expected.distance, { exact: true }).count(), 1);
+  }
   await page.waitForFunction(() => {
     const content = document.querySelector('.leaflet-popup-content[role=region]');
     if (!content) return false;
     const rect = content.getBoundingClientRect();
-    return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    return content.scrollWidth <= content.clientWidth &&
+      rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
   });
   await page.locator('.leaflet-popup-close-button').click();
+  await popup.waitFor({ state: 'detached' });
 }
 
 async function checkViews(page) {
@@ -292,38 +329,117 @@ async function checkUnavailableFullscreen(page, url) {
   }
 }
 
-async function checkFacilities(page, detailed) {
+// Runs in the page. Compare against the original response, independent of the app's renderer.
+function checkFacilityPopups({ id, records }) {
+  const labels = new Map([
+    ['Distance to WUI:', 'Straight-Line Distance to WUI:'],
+    ['Block Group WUI:', 'Block Group Area in WUI (%):'],
+    ['WUI Proximity:', 'WUI Proximity Category:'],
+    ['WUI Proximity Screen:', 'One-Mile Proximity Screening:']
+  ]);
+  function fields(popup) {
+    const values = new Map();
+    for (const row of popup.querySelectorAll('tr')) {
+      if (row.cells.length !== 2) throw Error('Invalid facility row in ' + popup.id);
+      const label = row.cells[0].textContent.trim();
+      const value = row.cells[1].textContent.trim();
+      if (!label || !value || values.has(label)) {
+        throw Error('Invalid or duplicate field ' + label + ' in ' + popup.id);
+      }
+      values.set(label, value);
+    }
+    if (values.size !== 12) throw Error('Expected 12 facility fields in ' + popup.id);
+    return values;
+  }
+
+  // Even a name and coordinates together can repeat. Consume each source popup ID once.
+  const originals = new Map();
+  const template = document.createElement('template');
+  for (const record of records) {
+    template.innerHTML = record.popup;
+    const original = template.content.firstElementChild;
+    if (!original?.id || originals.has(original.id)) throw Error('Missing or duplicate source ID in ' + id);
+    originals.set(original.id, { original, record });
+  }
+  const counts = [];
+  const boundaries = [];
+  let inside = 0;
+  let nearby = 0;
+  dashboardMap.eachLayer(layer => {
+    if (!(layer instanceof L.MarkerClusterGroup)) return;
+    const markers = layer.getLayers();
+    counts.push(markers.length);
+    for (const marker of markers) {
+      if (!(marker instanceof L.CircleMarker) || !marker.getTooltip() || !marker.getPopup()) {
+        throw Error('Missing facility symbol, tooltip or popup');
+      }
+      const popup = marker.getPopup().getContent()(marker);
+      const source = originals.get(popup.id);
+      if (!source) throw Error('Unexpected or repeated ' + id + ' popup ' + popup.id);
+      originals.delete(popup.id);
+      const { original, record } = source;
+      const name = original.querySelector('h4').textContent.trim();
+      const { lat, lng } = marker.getLatLng();
+      if (lat !== record.position[0] || lng !== record.position[1] || marker.getTooltip().getContent() !== record.tooltip ||
+          popup.querySelector('h4').textContent.trim() !== name) {
+        throw Error('Mismatched ' + id + ' marker or title for ' + name);
+      }
+      const expected = fields(original);
+      const actual = fields(popup);
+      const isInside = expected.get('WUI Status:') === 'Inside High-Risk WUI';
+      const miles = expected.get('Distance to WUI:');
+      if (!/^\d+\.\d{2} miles$/.test(miles) || (isInside && miles !== '0.00 miles') ||
+          !expected.get('Block Group WUI:')?.endsWith('%') ||
+          !expected.has('WUI Proximity:') || !expected.has('WUI Proximity Screen:')) {
+        throw Error('Invalid source measurements for ' + name);
+      }
+      if (isInside) inside++;
+      else if (expected.get('WUI Proximity:') === 'Within 1 Mile of WUI') nearby++;
+      for (const [key, value] of expected) {
+        const label = labels.get(key) || key;
+        const shown = actual.get(label);
+        // Check both sides of each rounded boundary against explicit examples below.
+        if (key === 'Distance to WUI:' && !isInside && /^[015]\.00 miles$/.test(value)) {
+          boundaries.push([name, id, value, shown]);
+        } else if (shown !== value) {
+          throw Error(`${id} / ${name} / ${label} expected "${value}", got "${shown}"`);
+        }
+      }
+    }
+  });
+  if (originals.size) throw Error('Unmatched ' + id + ' popups: ' + originals.size);
+  return { counts, boundaries, inside, nearby };
+}
+
+async function checkFacilities(page, url, detailed, mobile) {
+  const boundaryCases = [];
+  let insideCount = 0;
+  let nearbyCount = 0;
   const cluster = page.locator('.wui-facility-cluster').first();
   for (const id of facilities) {
     const control = input(page, id);
-    await control.click();
+    let load = control;
     if (detailed && id === 'fire') {
-      const retry = page.locator('#wui-row-fire .wui-load-status button');
-      await retry.waitFor();
+      await control.click();
+      load = page.locator('#wui-row-fire .wui-load-status button');
+      await load.waitFor();
       assert.ok(!await control.isChecked() && !await cluster.isVisible());
       assert.ok(!await legend(page, id).isVisible());
-      await retry.click();
-      await retry.waitFor({ state: 'hidden' });
     }
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === url + layerPath(id) && r.status() === 200),
+      load.click()
+    ]);
+    if (load !== control) await load.waitFor({ state: 'hidden' });
     await legend(page, id).waitFor();
     await cluster.waitFor();
     assert.ok(await control.isChecked());
-    const counts = await page.evaluate(() => {
-      const counts = [];
-      dashboardMap.eachLayer(layer => {
-        if (layer instanceof L.MarkerClusterGroup) {
-          const markers = layer.getLayers();
-          for (const marker of markers) {
-            if (!(marker instanceof L.CircleMarker) || !marker.getTooltip() || !marker.getPopup()) {
-              throw Error('Missing facility symbol, tooltip or popup');
-            }
-          }
-          counts.push(markers.length);
-        }
-      });
-      return counts;
-    });
+    const records = await response.json();
+    const { counts, boundaries, inside, nearby } = await page.evaluate(checkFacilityPopups, { id, records });
     assert.deepEqual(counts, [inventory.layers[id].count], id + ' marker count');
+    boundaryCases.push(...boundaries);
+    insideCount += inside;
+    nearbyCount += nearby;
     if (detailed && id === 'hospitals') {
       const zoom = await page.evaluate(() => dashboardMap.getZoom());
       // After a resize, the first cluster in DOM order can sit behind the basemap warning.
@@ -337,10 +453,37 @@ async function checkFacilities(page, detailed) {
         !document.querySelector('.leaflet-zoom-anim, .leaflet-cluster-anim'), zoom);
       await featureDetails(page, true);
     }
+    if (id === 'hospitals') {
+      if (mobile) await page.locator('#wui-sidebar-close').click();
+      // A single cluster click may still leave all symbols clustered on small screens.
+      const sample = { name: 'Home Instead', distance: 'Just over 5 mi' };
+      await page.evaluate(name => {
+        dashboardMap.eachLayer(group => {
+          if (!(group instanceof L.MarkerClusterGroup)) return;
+          const marker = group.getLayers().find(m => m.getTooltip().getContent().includes(name + ' |'));
+          dashboardMap.setView(marker.getLatLng(), 17, { animate: false });
+        });
+      }, sample.name);
+      await featureDetails(page, true, sample);
+      if (mobile) await page.locator('#wui-sidebar-toggle').click();
+    }
     await control.uncheck();
     await cluster.waitFor({ state: 'hidden' });
     await legend(page, id).waitFor({ state: 'hidden' });
   }
+  // Include controls on the other side of each rounding boundary.
+  assert.equal(insideCount, 27);
+  assert.equal(nearbyCount, 178);
+  assert.deepEqual(boundaryCases.sort(), [
+    ['Canyon View Elementary School', 'shelters', '1.00 miles', 'Just over 1 mi'],
+    ["Goldminer's Daughter", 'schools', '0.00 miles', 'Less than 0.01 mi'],
+    ['Granite Elementary School', 'shelters', '1.00 miles', '1.00 miles'],
+    ['Home Instead', 'hospitals', '5.00 miles', 'Just over 5 mi'],
+    ['Monte Vista School', 'schools', '5.00 miles', '5.00 miles'],
+    ['Paramount Health and Rehabilitation', 'hospitals', '5.00 miles', 'Just over 5 mi'],
+    ['Park View School', 'schools', '1.00 miles', '1.00 miles'],
+    ['Valley View Middle', 'schools', '1.00 miles', '1.00 miles']
+  ]);
 }
 
 async function checkExposureHelp(page) {
@@ -352,8 +495,9 @@ async function checkExposureHelp(page) {
   // Area overlap is mapped. Population and housing are estimates within a block group.
   const text = (await help.innerText()).replace(/\s+/g, ' ').replaceAll('’', "'").trim();
   assert.equal(text,
-    "The percentage of each Census block group's mapped area that overlaps the high-risk WUI. " +
-    'Population and housing estimates assume an even distribution within each block group. ' +
+    "The percentage of each Census block group's mapped area that overlaps the high-risk wildland–urban interface (WUI). " +
+    'Population and housing estimates use 2024 American Community Survey five-year estimates and ' +
+    'assume an even distribution within each block group. ' +
     'These estimates cannot identify the locations of individual people or buildings.');
   await button.click();
   await help.waitFor({ state: 'hidden' });
@@ -451,6 +595,7 @@ async function verifyPage(page, url, width) {
       });
   }), 'Phase navigation does not fit the viewport');
   await checkPolygons(page, initial);
+  await checkBlockMeasurements(page);
   await featureDetails(page, false);
   await checkViews(page);
   const exerciseFullscreen = detailed || width === 390;
@@ -462,7 +607,7 @@ async function verifyPage(page, url, width) {
   await checkPolygons(page, [...initial, 'wui']);
   await checkOverlay(page);
   await input(page, 'wui').uncheck();
-  await checkFacilities(page, detailed);
+  await checkFacilities(page, url, detailed, mobile);
   if (mobile) {
     await page.locator('#wui-sidebar-close').click();
     assert.equal(await page.locator('#wui-sidebar').getAttribute('aria-hidden'), 'true');
@@ -522,7 +667,7 @@ async function main() {
     }
     assert.ok(completed.size >= 6, 'Expected at least six distinct dashboard viewports');
     console.log(`PASS: ${completed.size} viewports, ${Object.keys(inventory.layers).length} JSON layers, ` +
-      'exposure help, hazard, controls, retry and pending toggle. Esri tiles blocked.');
+      'measurements, exposure help, hazard, controls, retry and pending toggle. Esri tiles blocked.');
   } finally {
     server.close();
     await browser?.close();
