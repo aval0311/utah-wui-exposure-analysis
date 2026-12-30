@@ -1,0 +1,84 @@
+name: WUI validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Python 3.12 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PUBLICATION_PATTERN: "test*publication*.py"
+      SERIAL_PATTERN: "test_serial_equivalence.py"
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+        env:
+          # Exercise native text endings while respecting the binary and -text rules.
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: ${{ runner.os == 'Windows' && 'true' || 'false' }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Check line endings and test discovery
+        shell: python
+        run: |
+          import os
+          import sys
+          import unittest
+          from pathlib import Path
+
+          # README follows the checkout policy. The dashboard must retain its Git bytes.
+          for path, ending in [("README.md", os.linesep), ("docs/index.html", "\n")]:
+              with open(path, encoding="utf-8") as source:
+                  source.read()
+                  if source.newlines != ending:
+                      sys.exit(f"Unexpected line endings in {path}. Expected {ending!r}, found {source.newlines!r}.")
+
+          # unittest discovery can exit successfully even if no tests match.
+          suites = [
+              ("PUBLICATION_PATTERN", 63, {
+                  "test_publication", "test_dashboard_publication", "test_ml_publication",
+              }),
+              ("SERIAL_PATTERN", 5, {"test_serial_equivalence"}),
+          ]
+          for key, minimum, required in suites:
+              loader = unittest.TestLoader()
+              tests = loader.discover("tests", pattern=os.environ[key])
+              count = tests.countTestCases()
+              missing = required.difference(sys.modules)
+              print(f"{key} discovered {count} tests")
+              if loader.errors:
+                  sys.exit("\n".join(loader.errors))
+              if missing or count < minimum:
+                  sys.exit(f"Expected at least {minimum} tests. Missing modules {sorted(missing)}.")
+
+      - name: Test publication safeguards
+        run: python -B -m unittest discover -s tests -p "${{ env.PUBLICATION_PATTERN }}" -v
+
+      - name: Test serial comparison safeguards
+        run: python -B -m unittest discover -s tests -p "${{ env.SERIAL_PATTERN }}" -v
+
+      - name: Verify forecasting files and recompute saved scores
+        run: python -B -I -S forecasting_code/review.py
