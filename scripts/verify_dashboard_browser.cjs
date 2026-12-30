@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// Node 20+ and Playwright. Set CHROME_PATH to use an installed Chromium browser.
+// Install the locked Playwright dependency in scripts/ (see RELEASE_HANDOFF.md).
+// Set CHROME_PATH to use an installed Chromium browser.
 // Run from the checkout with node scripts/verify_dashboard_browser.cjs [--site path/to/docs].
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -239,6 +240,22 @@ async function checkFacilities(page, detailed) {
   }
 }
 
+async function checkExposureHelp(page) {
+  const button = page.locator('button[aria-controls=wui-info-exposure]');
+  const help = page.locator('#wui-info-exposure');
+  await button.click();
+  await help.waitFor({ state: 'visible' });
+  assert.equal(await button.getAttribute('aria-expanded'), 'true');
+  // Area overlap is mapped. Population and housing are estimates within a block group.
+  const text = (await help.innerText()).replace(/\s+/g, ' ').replaceAll('’', "'").trim();
+  assert.equal(text,
+    "The percentage of each Census block group's mapped area that overlaps the high-risk WUI. " +
+    'Population and housing estimates assume an even distribution within each block group. ' +
+    'These estimates cannot identify the locations of individual people or buildings.');
+  await button.click();
+  await help.waitFor({ state: 'hidden' });
+  assert.equal(await button.getAttribute('aria-expanded'), 'false');
+}
 
 async function checkControls(page, mobile) {
   const sidebar = page.locator('#wui-sidebar');
@@ -247,6 +264,7 @@ async function checkControls(page, mobile) {
     await page.locator('#wui-sidebar-toggle').click();
     assert.equal(await sidebar.getAttribute('aria-hidden'), 'false');
   }
+  await checkExposureHelp(page);
   for (const id of ['imagery', 'topographic']) {
     await input(page, id).check();
     const sources = await page.evaluate(() => {
@@ -368,13 +386,33 @@ async function main() {
       args: ['--disable-gpu', '--disable-background-networking']
     });
     console.log('Chromium ' + browser.version());
+    const completed = new Set();
     for (const [width, height] of viewports) {
       const page = await browser.newPage({ viewport: { width, height } });
-      console.log('Checking ' + width + 'x' + height);
-      await verifyPage(page, url, width);
+      const size = width + 'x' + height;
+      console.log('Checking ' + size);
+      try {
+        await verifyPage(page, url, width);
+        completed.add(size);
+      } catch (error) {
+        console.error('Dashboard check failed at ' + size);
+        const dir = process.env.WUI_BROWSER_ARTIFACT_DIR;
+        if (dir) {
+          try {
+            const file = path.join(dir, 'dashboard-' + size + '.png');
+            await page.screenshot({ path: file, timeout: 5000 });
+            console.error('Saved screenshot: ' + file);
+          } catch (captureError) {
+            console.error('Screenshot unavailable:', captureError.message);
+          }
+        }
+        throw error;
+      }
       await page.close();
     }
-    console.log('PASS: 6 viewports, 10 JSON layers, hazard, controls, retry and pending toggle. Esri tiles blocked.');
+    assert.ok(completed.size >= 6, 'Expected at least six distinct dashboard viewports');
+    console.log(`PASS: ${completed.size} viewports, ${Object.keys(inventory.layers).length} JSON layers, ` +
+      'exposure help, hazard, controls, retry and pending toggle. Esri tiles blocked.');
   } finally {
     server.close();
     await browser?.close();

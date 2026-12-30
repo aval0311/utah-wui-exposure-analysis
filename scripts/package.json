@@ -1,0 +1,7 @@
+{
+  "name": "wui-dashboard-checks",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

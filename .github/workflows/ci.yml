@@ -92,3 +92,91 @@ jobs:
 
       - name: Verify forecasting files and recompute saved scores
         run: python -B -I -S forecasting_code/review.py
+
+  browser:
+    name: Dashboard browser (Chromium)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          package-manager-cache: false
+
+      - name: Install locked Playwright and matching Chromium
+        working-directory: scripts
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Verify dashboard layouts and interactions
+        id: dashboard
+        env:
+          WUI_BROWSER_ARTIFACT_DIR: ${{ runner.temp }}/wui-browser
+        run: node scripts/verify_dashboard_browser.cjs
+
+      - name: Upload failed viewport screenshot
+        if: failure() && steps.dashboard.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dashboard-failure-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wui-browser/dashboard-*.png
+          retention-days: 7
+          if-no-files-found: warn
+
+  geography:
+    name: Dashboard geography (Shapely)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: x64
+
+      - name: Install verified geography dependencies
+        run: >-
+          python -m pip install --only-binary=:all: --require-hashes
+          -r .github/requirements-geography.txt
+
+      - name: Run geography tests and reject skips
+        shell: python
+        run: |
+          import sys
+          import unittest
+
+          import numpy
+          import shapely
+
+          print(f"NumPy {numpy.__version__}, Shapely {shapely.__version__}, "
+                f"GEOS {shapely.geos_version_string}", flush=True)
+
+          # A missing or skipped suite must fail even when unittest reports OK.
+          loader = unittest.TestLoader()
+          suite = loader.discover("tests", pattern="test_dashboard_geography.py")
+          if loader.errors:
+              sys.exit("\n".join(loader.errors))
+          count = suite.countTestCases()
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful():
+              sys.exit("Dashboard geography tests failed.")
+          if count < 4 or result.testsRun != count or result.skipped:
+              sys.exit("Expected at least four geography tests and no skips. "
+                       f"Discovered {count}, ran {result.testsRun}, skipped {len(result.skipped)}.")
+
+      - name: Verify dashboard geometry, WUI intersections and facility joins
+        run: python -B scripts/verify_dashboard_geography.py

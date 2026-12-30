@@ -1,0 +1,4 @@
+# Dashboard geography CI only. CPython 3.12, Linux x86-64.
+# Match environment.yml versions and refresh the PyPI wheel hashes when upgrading.
+numpy==2.4.6 --hash=sha256:90f9849678c75fe7afa2d348ac842c168b0a4d3d61919687216dfc547976d853
+shapely==2.1.2 --hash=sha256:1e7d4d7ad262a48bb44277ca12c7c78cb1b0f56b32c10734ec9a1d30c0b0c54b
