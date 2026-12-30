@@ -455,7 +455,7 @@
         }
     }
     let fields = ["GEOID20", "COUNTY_NAME", "PERCENT_WUI", "EST_ACS_POP_EXPOSED", "EST_ACS_HOUSING_EXPOSED"];
-    let aliases = ["Block Group GEOID:", "County:", "WUI Exposure (%):", "Estimated Exposed Population in Block Group:", "Estimated Housing Units Exposed:"];
+    let aliases = ["Block Group GEOID:", "County:", "Block Group Area in WUI (%):", "Estimated Exposed Population in Block Group:", "Estimated Housing Units Exposed:"];
     let table = '<table>' +
         String(
         fields.map(
@@ -480,17 +480,19 @@
     function(layer){
     let div = L.DomUtil.create('div');
     
-    let handleObject = feature => {
-        if (feature === null) {
-            return '';
-        } else if (typeof(feature)=='object') {
-            return JSON.stringify(feature);
-        } else {
-            return feature;
+    const properties = layer.feature.properties;
+    function formatValue(field) {
+        const value = properties[field];
+        // The published area is rounded to hundredths. Preserve genuine zeros.
+        if (field === 'EXPOSED_AREA_KM2' && value === 0 &&
+            properties.IS_EXPOSED === true && properties.PERCENT_WUI > 0) {
+            return 'Less than 0.01 km\u00b2';
         }
+        if (value === null) return '';
+        return typeof value === 'object' ? JSON.stringify(value) : value.toLocaleString();
     }
     let fields = ["GEOID20", "COUNTY_NAME", "EXPOSURE_STATUS", "WUI_EXPOSURE_CLASS", "ACS_POPULATION", "ACS_HOUSING_UNITS", "BLOCK_GROUP_AREA_KM2", "EXPOSED_AREA_KM2", "PERCENT_WUI", "EST_ACS_POP_EXPOSED", "EST_ACS_HOUSING_EXPOSED", "INTERSECTING_WUI_POLYGONS"];
-    let aliases = ["Block Group GEOID:", "County:", "Exposure Status:", "Exposure Class:", "ACS Population Estimate:", "ACS Housing Unit Estimate:", "Block Group Area (km\u00b2):", "WUI-Exposed Area (km\u00b2):", "Percent Inside WUI:", "Estimated Exposed Population in Block Group:", "Estimated Housing Units Exposed:", "Intersecting WUI Polygons:"];
+    let aliases = ["Block Group GEOID:", "County:", "Exposure Status:", "WUI Area Exposure Class:", "ACS Population Estimate:", "ACS Housing Unit Estimate:", "Block Group Area (km\u00b2):", "Block Group Area in WUI (km\u00b2):", "Block Group Area in WUI (%):", "Estimated Exposed Population in Block Group:", "Estimated Housing Units Exposed:", "Intersecting WUI Polygons:"];
     let table = '<table>' +
         String(
         fields.map(
@@ -498,7 +500,7 @@
         `<tr>
             <th>${aliases[i].toLocaleString()}</th>
             
-            <td>${handleObject(layer.feature.properties[v]).toLocaleString()}</td>
+            <td>${formatValue(v)}</td>
         </tr>`).join(''))
     +'</table>';
     div.innerHTML=table;
@@ -876,9 +878,38 @@ var deferredLayers = {
 
   var facilityRecords = new WeakMap();
 
+  const facilityLabels = {
+    'Distance to WUI:': 'Straight-Line Distance to WUI:',
+    'Block Group WUI:': 'Block Group Area in WUI (%):',
+    'WUI Proximity:': 'WUI Proximity Category:',
+    'WUI Proximity Screen:': 'One-Mile Proximity Screening:'
+  };
+
   function facilityDetails(marker) {
-    var wrapper = document.createElement('div');
+    // Work only on the popup copy. The published table retains its original fields.
+    const wrapper = document.createElement('div');
     wrapper.innerHTML = facilityRecords.get(marker).popup;
+    const fields = new Map();
+    for (const row of wrapper.querySelectorAll('tr')) {
+      const label = row.cells[0].querySelector('strong') || row.cells[0];
+      const key = label.textContent.trim();
+      fields.set(key, row.cells[1]);
+      if (facilityLabels[key]) label.textContent = facilityLabels[key];
+    }
+
+    // Categories use unrounded distances. Qualify only a conflicting rounded value.
+    if (fields.get('WUI Status:')?.textContent.trim() === 'Outside High-Risk WUI') {
+      const category = fields.get('WUI Proximity:')?.textContent.trim();
+      const distance = fields.get('Distance to WUI:');
+      const miles = distance?.textContent.trim();
+      if (category === 'Within 1 Mile of WUI' && miles === '0.00 miles') {
+        distance.textContent = 'Less than 0.01 mi';
+      } else if (category === 'More Than 1 Mile and Within 5 Miles' && miles === '1.00 miles') {
+        distance.textContent = 'Just over 1 mi';
+      } else if (category === 'More Than 5 Miles from WUI' && miles === '5.00 miles') {
+        distance.textContent = 'Just over 5 mi';
+      }
+    }
     return wrapper.firstElementChild;
   }
 
