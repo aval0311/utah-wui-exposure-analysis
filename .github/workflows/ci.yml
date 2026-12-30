@@ -22,8 +22,6 @@ jobs:
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
-      PUBLICATION_PATTERN: "test*publication*.py"
-      SERIAL_PATTERN: "test_serial_equivalence.py"
 
     steps:
       - name: Check out the repository
@@ -41,13 +39,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Check line endings and test discovery
+      - name: Check line endings
         shell: python
         run: |
           import os
           import sys
-          import unittest
-          from collections import Counter
 
           # README follows the checkout policy. The dashboard must retain its Git bytes.
           for path, ending in [("README.md", os.linesep), ("docs/index.html", "\n")]:
@@ -57,38 +53,11 @@ jobs:
                   if source.newlines != ending:
                       sys.exit(f"Unexpected line endings in {path}. Expected {ending!r}, found {source.newlines!r}.")
 
-          # Count discovered cases by module so additions cannot hide a missing suite.
-          def modules(suite):
-              for test in suite:
-                  if isinstance(test, unittest.TestSuite):
-                      yield from modules(test)
-                  else:
-                      yield type(test).__module__
-
-          minimums = {
-              "PUBLICATION_PATTERN": {
-                  "test_publication": 42,
-                  "test_dashboard_publication": 7,
-                  "test_ml_publication": 14,
-              },
-              "SERIAL_PATTERN": {"test_serial_equivalence": 5},
-          }
-          for key, expected in minimums.items():
-              loader = unittest.TestLoader()
-              suite = loader.discover("tests", pattern=os.environ[key])
-              if loader.errors:
-                  sys.exit("\n".join(loader.errors))
-              counts = Counter(modules(suite))
-              for module, minimum in expected.items():
-                  print(f"{module} discovered {counts[module]} tests")
-                  if counts[module] < minimum:
-                      sys.exit(f"{module} needs at least {minimum} tests. Check {key} and test discovery.")
-
       - name: Test publication safeguards
-        run: python -B -m unittest discover -s tests -p "${{ env.PUBLICATION_PATTERN }}" -v
+        run: python -B .github/scripts/run_required_tests.py publication
 
       - name: Test serial comparison safeguards
-        run: python -B -m unittest discover -s tests -p "${{ env.SERIAL_PATTERN }}" -v
+        run: python -B .github/scripts/run_required_tests.py serial
 
       - name: Verify forecasting files and recompute saved scores
         run: python -B -I -S forecasting_code/review.py
