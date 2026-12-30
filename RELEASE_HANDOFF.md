@@ -195,16 +195,28 @@ node scripts/verify_dashboard_browser.cjs --site ../wui-review/docs
   when a polygon extends over an outline but each part's interior sample falls
   within the stated county or counties. Review shared locations against source
   records before changing counts. This check does not recompute distances.
-- The browser check uses Node.js 20 or later with Playwright and Chromium.
-  Use an existing installation or install Playwright in a separate tools
-  directory with `npm install playwright` and `npx playwright install chromium`.
-  Set `NODE_PATH` to that directory's `node_modules` when it is outside the
-  checkout. Set `CHROME_PATH` to use an installed Chrome executable instead.
+- The browser check uses Node.js and Playwright. To match CI, use Node.js
+  24.24.0 and run the following setup once from the repository root before
+  running the browser command above. Repeat after a lockfile change.
+
+  ```sh
+  cd scripts
+  npm ci --ignore-scripts
+  npx --no-install playwright install chromium
+  cd ..
+  ```
+
+  On Linux, add `--with-deps` to the install command if system libraries are
+  missing. Set `CHROME_PATH` to use an installed Chrome executable instead.
+  Set `WUI_BROWSER_ARTIFACT_DIR` to save a screenshot of a failing viewport.
+  GitHub Actions retains failure screenshots for seven days.
+
   The check serves the dashboard on localhost under its GitHub Pages path.
-  It checks six window sizes, rendered colors, counts, popups, controls and
-  hazard image decoding. It also tests a failed request, retry and a layer
-  switched off while loading. External basemap requests are deliberately
-  blocked to check the outage message. Check live tiles after deployment.
+  It checks six window sizes, exposure help text, rendered colors, counts,
+  popups, controls and hazard image decoding. It also tests a failed request,
+  retry and a layer switched off while loading. External basemap requests are
+  deliberately blocked to check the outage message. Check live tiles after
+  deployment.
 
 ## Review the proposal
 
