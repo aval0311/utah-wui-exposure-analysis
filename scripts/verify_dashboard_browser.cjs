@@ -194,7 +194,18 @@ async function featureDetails(page, facility, expected) {
   const { x, y } = await point.jsonValue();
   await page.mouse.move(x, y);
   const hasText = facility ? /Hospitals\/Medical Facilities/ : /Block Group GEOID/;
-  await page.locator('.leaflet-tooltip').filter({ hasText }).first().waitFor();
+  const preview = page.locator('.leaflet-tooltip').filter({ hasText }).first();
+  await preview.waitFor();
+  // A visible tooltip can still be clipped by Leaflet's overflow boundary.
+  const fits = await preview.evaluate(el => {
+    const map = el.closest('.leaflet-container').getBoundingClientRect();
+    const content = document.createRange();
+    content.selectNodeContents(el);
+    return [el.getBoundingClientRect(), ...content.getClientRects()].every(box =>
+      box.left >= map.left && box.right <= map.right &&
+      box.top >= map.top && box.bottom <= map.bottom);
+  });
+  assert.ok(fits, 'Clipped ' + (facility ? 'facility' : 'block group') + ' preview');
   await page.mouse.click(x, y);
   const popup = page.locator('.leaflet-popup-content');
   await popup.waitFor();

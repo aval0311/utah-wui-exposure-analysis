@@ -397,20 +397,20 @@
     color:#172432; font-size:13px; font-weight:700; line-height:1;
     box-shadow:0 0 0 1px white, 0 1px 4px #0005;
   }
-  #wui-app .wui-facility-cluster::after {
-    content:attr(aria-label); display:none; position:absolute;
+  #wui-app .wui-cluster-label {
+    display:none; position:absolute;
     bottom:calc(100% + 6px); left:50%; transform:translateX(-50%);
-    width:max-content; padding:5px 8px; border-radius:4px;
+    padding:5px 8px; border-radius:4px; line-height:1.25;
     background:#fff; box-shadow:0 1px 5px #0005; color:#172432;
     font-size:12px; font-weight:600; pointer-events:none;
   }
   #wui-app .wui-facility-cluster:focus-visible {
     outline:2px solid #172432; outline-offset:2px; z-index:100000 !important;
   }
-  #wui-app .wui-facility-cluster:focus-visible::after { display:block; }
+  #wui-app .wui-facility-cluster:focus-visible .wui-cluster-label { display:block; }
   @media (hover:hover) {
     #wui-app .wui-facility-cluster:hover { z-index:100000 !important; }
-    #wui-app .wui-facility-cluster:hover::after { display:block; }
+    #wui-app .wui-facility-cluster:hover .wui-cluster-label { display:block; }
   }
   #wui-app .wui-facility-dot { width:9px; height:9px; border-radius:50%; margin:0 5px 0 4px; flex:none; }
   #wui-app .wui-muted { color:var(--wui-muted); font-size:12px; margin:0; }
@@ -436,6 +436,23 @@
   #wui-app .wui-backdrop { display:none; }
   #wui-app .dashboard-mouse-position { color:var(--wui-ink); border-color:var(--wui-line); font-size:10px; }
   #wui-app .leaflet-control-scale { margin-bottom:8px; }
+  /* A preview may be wider than either side of its feature. Wrap before positioning it. */
+  #wui-app .leaflet-tooltip, #wui-app .wui-cluster-label {
+    width:max-content; max-width:min(430px, calc(100vw - 76px));
+    white-space:normal; overflow-wrap:anywhere;
+  }
+  #wui-app .leaflet-tooltip table { max-width:100%; }
+  #wui-app .leaflet-tooltip td { min-width:calc(12ch + 4px); }
+  #wui-app .leaflet-tooltip.wui-shifted::before { display:none; }
+  #wui-app .leaflet-tooltip.wui-compact { padding:4px; line-height:1.2; }
+  #wui-app .leaflet-tooltip.wui-compact table { border-spacing:0; }
+  #wui-app .leaflet-tooltip.wui-compact th { padding-block:1px; }
+  /* If only two rows fit, preview the GEOID and WUI percentage. All rows remain in the popup. */
+  #wui-app .wui-summary tr:not(:first-child):not(:nth-child(3)) { display:none; }
+  /* Touch-only devices use the full tap popup. County and WUI labels have no popup. */
+  @media (hover:none) and (pointer:coarse) and (any-hover:none) {
+    #wui-app .wui-detail-tooltip { display:none; }
+  }
   #wui-app.wui-detail-open .leaflet-tooltip { visibility:hidden; }
   #wui-app .wui-facility-chooser { display:grid; gap:6px; }
   #wui-app .wui-facility-chooser h3 { margin:0 0 4px; font-size:15px; }
@@ -748,5 +765,5 @@ nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset
   </div>
 </div>
 </body>
-<script defer src="assets/app.js?v=measurement-precision"></script>
+<script defer src="assets/app.js?v=bounded-tooltips"></script>
 </html>

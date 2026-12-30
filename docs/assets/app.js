@@ -959,6 +959,11 @@ var deferredLayers = {
     createIcon: function (oldIcon) {
       var element = L.DivIcon.prototype.createIcon.call(this, oldIcon);
       element.setAttribute('aria-label', this.options.facilityLabel);
+      const label = document.createElement('span');
+      label.className = 'wui-cluster-label';
+      label.setAttribute('aria-hidden', 'true');
+      label.textContent = this.options.facilityLabel;
+      element.append(label);
       element.style.setProperty('--facility-color', this.options.facilityColor);
       return element;
     }
@@ -983,7 +988,8 @@ var deferredLayers = {
       var marker = L.circleMarker(row.position, {...row.options, pane: 'facilitySymbols', renderer: facilityRenderer});
       facilityRecords.set(marker, row);
       marker.on('click', prepareFacilityPopup);
-      marker.bindPopup(facilityDetails, {maxWidth:350});
+      // Panning before sizing can move the marker off a short map and close its popup.
+      marker.bindPopup(facilityDetails, {maxWidth:350, autoPan:false});
       marker.bindTooltip(row.tooltip,{sticky:false, className:'wui-detail-tooltip'});
       cluster.addLayer(marker);
     });
@@ -1131,6 +1137,60 @@ var deferredLayers = {
       document.getElementById('wui-opacity-value-' + range.dataset.opacityId).value = range.value + '%';
     });
   });
+  // Leaflet owns the transform and chooses a side from the feature's anchor.
+  // Apply a separate translation only when the preview would be cut off.
+  const mapElement = map.getContainer();
+  function fitPreview(el) {
+    if (!el.getClientRects().length) return;
+    const bounds = mapElement.getBoundingClientRect();
+    const gap = 8;
+    const right = bounds.right - gap;
+    const top = bounds.top + gap;
+    let left = bounds.left + gap;
+    let bottom = bounds.bottom - gap;
+    mapElement.querySelectorAll('.leaflet-top.leaflet-left .leaflet-control').forEach(control => {
+      left = Math.max(left, control.getBoundingClientRect().right + gap);
+    });
+    stage.querySelectorAll('.leaflet-bottom .leaflet-control, #wui-basemap-status:not([hidden])').forEach(control => {
+      if (control.getClientRects().length) bottom = Math.min(bottom, control.getBoundingClientRect().top - gap);
+    });
+
+    el.style.translate = '';
+    el.style.maxWidth = Math.min(430, right - left) + 'px';
+    el.classList.toggle('wui-compact', bottom - top < 240);
+    el.classList.remove('wui-summary');
+    if (el.matches('.foliumtooltip.wui-detail-tooltip') && el.offsetHeight > bottom - top) {
+      el.classList.add('wui-summary');
+    }
+    const box = el.getBoundingClientRect();
+    const x = Math.max(left, Math.min(box.left, right - box.width));
+    let y = Math.max(top, Math.min(box.top, bottom - box.height));
+
+    // When a side no longer fits, prefer an unobstructed view of the feature.
+    if (x !== box.left && el.classList.contains('leaflet-tooltip')) {
+      const anchorY = box.top + box.height / 2;
+      if (anchorY <= bottom && anchorY - gap - box.height >= top) y = anchorY - gap - box.height;
+      else if (anchorY >= top && anchorY + gap + box.height <= bottom) y = anchorY + gap;
+    }
+    const shifted = x !== box.left || y !== box.top;
+    el.classList.toggle('wui-shifted', shifted);
+    if (shifted) el.style.translate = (x - box.left) + 'px ' + (y - box.top) + 'px';
+  }
+  map.on('tooltipopen', function (event) { fitPreview(event.tooltip.getElement()); });
+  function fitClusterLabel(event) {
+    const cluster = event.target.closest('.wui-facility-cluster');
+    const label = cluster?.querySelector('.wui-cluster-label');
+    if (label) fitPreview(label);
+  }
+  mapElement.addEventListener('mouseover', fitClusterLabel, true);
+  mapElement.addEventListener('focusin', fitClusterLabel, true);
+  function refitPreviews() {
+    mapElement.querySelectorAll('.leaflet-tooltip, .wui-facility-cluster:is(:hover, :focus-visible) .wui-cluster-label')
+      .forEach(fitPreview);
+  }
+  map.on('resize moveend', function () { window.requestAnimationFrame(refitPreviews); });
+  if (window.ResizeObserver) new ResizeObserver(refitPreviews).observe(tileStatus);
+
   // Responsive popup layout v2: preserve an open feature across layout changes.
   var activePopup = null;
   var popupLayoutTimer = null;
@@ -1142,7 +1202,6 @@ var deferredLayers = {
     activePopup.options.minWidth = Math.min(300, width);
     activePopup.options.maxWidth = width;
     activePopup.options.maxHeight = Math.max(56, Math.min(450, size.y - 96));
-    activePopup.options.autoPan = true;
     activePopup.options.autoPanPaddingTopLeft = L.point(56, 12);
     activePopup.options.autoPanPaddingBottomRight = L.point(10, 32);
     var content = activePopup.getElement().querySelector('.leaflet-popup-content');
@@ -1154,7 +1213,11 @@ var deferredLayers = {
     }
     // Re-measure content and let Leaflet pan the complete popup into the map.
     map.stop();
-    activePopup.update();
+    const popup = activePopup;
+    const autoPan = popup.options.autoPan;
+    popup.options.autoPan = true;
+    popup.update();
+    popup.options.autoPan = autoPan;
   }
   function schedulePopupLayout() {
     window.clearTimeout(popupLayoutTimer);
