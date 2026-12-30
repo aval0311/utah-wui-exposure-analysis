@@ -548,88 +548,89 @@
             position: "topleft"
         },
 
-        onAdd: function(map) {
+        onAdd: function() {
+            var target = document.getElementById('wui-app') || dashboardMapContainer;
+            var status = document.getElementById('wui-fullscreen-status');
+            var dismiss = document.getElementById('wui-fullscreen-dismiss');
+            var fullscreenContainer = L.DomUtil.create('div', 'dashboard-fullscreen-control');
+            var button = L.DomUtil.create('button', 'dashboard-fullscreen-button', fullscreenContainer);
+            button.type = 'button';
+            button.textContent = '⛶';
+            L.DomEvent.disableClickPropagation(fullscreenContainer);
+            L.DomEvent.disableScrollPropagation(fullscreenContainer);
+            L.DomEvent.on(button, 'keydown', L.DomEvent.stopPropagation);
 
-            // Create the fullscreen control container.
-            var fullscreenContainer = L.DomUtil.create(
-                "div",
-                "dashboard-fullscreen-control"
-            );
+            function requestMethod() {
+                return target.requestFullscreen || target.webkitRequestFullscreen
+                    || target.mozRequestFullScreen || target.msRequestFullscreen;
+            }
 
-            // Create the clickable fullscreen button.
-            var fullscreenButton = L.DomUtil.create(
-                "a",
-                "dashboard-fullscreen-button",
-                fullscreenContainer
-            );
+            function exitMethod() {
+                return document.exitFullscreen || document.webkitExitFullscreen
+                    || document.mozCancelFullScreen || document.msExitFullscreen;
+            }
 
-            // Display a simple expand symbol.
-            fullscreenButton.innerHTML = "⛶";
+            function isFullscreen() {
+                return !!(document.fullscreenElement || document.webkitFullscreenElement
+                    || document.mozFullScreenElement || document.msFullscreenElement);
+            }
 
-            // Add accessible button information.
-            fullscreenButton.href = "#";
-            fullscreenButton.title = "Open Fullscreen";
-            fullscreenButton.setAttribute(
-                "aria-label",
-                "Open fullscreen map"
-            );
+            function clearNotice() {
+                status.textContent = '';
+                dismiss.hidden = true;
+            }
 
-            // Prevent map movement when the control itself is clicked.
-            L.DomEvent.disableClickPropagation(
-                fullscreenContainer
-            );
+            function showNotice() {
+                var message = isFullscreen()
+                    ? 'Could not exit fullscreen. Press Esc or use your browser’s fullscreen control.'
+                    : 'Fullscreen unavailable. Keep using the map here or open it in another browser.';
+                if (status.textContent !== message) status.textContent = message;
+                dismiss.hidden = false;
+            }
 
-            L.DomEvent.disableScrollPropagation(
-                fullscreenContainer
-            );
+            dismiss.addEventListener('click', function() {
+                clearNotice();
+                var focusTarget = button.closest('[inert]') ? document.getElementById('wui-sidebar-toggle') : button;
+                focusTarget.focus();
+            });
 
-            // Enter or exit browser fullscreen mode when the button is clicked.
-            L.DomEvent.on(
-                fullscreenButton,
-                "click",
-                function(event) {
+            // Some embedded browsers expose the methods but explicitly disable fullscreen.
+            var enabled = document.fullscreenEnabled ?? document.webkitFullscreenEnabled
+                ?? document.mozFullScreenEnabled ?? document.msFullscreenEnabled;
+            fullscreenContainer.hidden = enabled === false
+                || typeof requestMethod() !== 'function' || typeof exitMethod() !== 'function';
 
-                    L.DomEvent.preventDefault(event);
-                    L.DomEvent.stopPropagation(event);
+            function syncFullscreen() {
+                button.title = isFullscreen() ? 'Exit fullscreen map' : 'Open fullscreen map';
+                button.setAttribute('aria-label', button.title);
+                clearNotice();
+            }
 
-                    // Determine whether the browser is currently displaying
-                    // a fullscreen element.
-                    var fullscreenElement = (
-                        document.fullscreenElement
-                        || document.webkitFullscreenElement
-                        || document.mozFullScreenElement
-                        || document.msFullscreenElement
-                    );
+            syncFullscreen();
+            ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange']
+                .forEach(function(name) {
+                    document.addEventListener(name, function() {
+                        syncFullscreen();
+                        updateDashboardMapSize();
+                    });
+                });
+            // Older implementations signal failure via an event instead of a rejected promise.
+            ['fullscreenerror', 'webkitfullscreenerror', 'mozfullscreenerror', 'MSFullscreenError']
+                .forEach(function(name) {
+                    document.addEventListener(name, function(event) {
+                        if (event.target === target || event.target === document) showNotice();
+                    });
+                });
 
-                    var wuiFullscreenTarget = document.getElementById('wui-app') || dashboardMapContainer;
-                    if (!fullscreenElement) {
-
-                        // Request fullscreen mode using the method supported by the browser.
-                        if (wuiFullscreenTarget.requestFullscreen) {
-                            wuiFullscreenTarget.requestFullscreen();
-                        } else if (wuiFullscreenTarget.webkitRequestFullscreen) {
-                            wuiFullscreenTarget.webkitRequestFullscreen();
-                        } else if (wuiFullscreenTarget.mozRequestFullScreen) {
-                            wuiFullscreenTarget.mozRequestFullScreen();
-                        } else if (wuiFullscreenTarget.msRequestFullscreen) {
-                            wuiFullscreenTarget.msRequestFullscreen();
-                        }
-
-                    } else {
-
-                        // Exit fullscreen mode using the method supported by the browser.
-                        if (document.exitFullscreen) {
-                            document.exitFullscreen();
-                        } else if (document.webkitExitFullscreen) {
-                            document.webkitExitFullscreen();
-                        } else if (document.mozCancelFullScreen) {
-                            document.mozCancelFullScreen();
-                        } else if (document.msExitFullscreen) {
-                            document.msExitFullscreen();
-                        }
-                    }
+            button.addEventListener('click', async function() {
+                // Call directly in the user gesture. A browser may throw or reject the request.
+                try {
+                    if (isFullscreen()) await exitMethod().call(document);
+                    else await requestMethod().call(target);
+                } catch (error) {
+                    showNotice();
                 }
-            );
+            });
 
             return fullscreenContainer;
         }
@@ -730,12 +731,6 @@
             200
         );
     }
-
-    // Listen for standard and browser-specific fullscreen change events.
-    document.addEventListener("fullscreenchange", updateDashboardMapSize);
-    document.addEventListener("webkitfullscreenchange", updateDashboardMapSize);
-    document.addEventListener("mozfullscreenchange", updateDashboardMapSize);
-    document.addEventListener("MSFullscreenChange", updateDashboardMapSize);
 
     // ------------------------------------------------
     // CREATE CUSTOM MOUSE POSITION CONTROL

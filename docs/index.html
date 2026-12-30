@@ -453,6 +453,13 @@
   #wui-app .leaflet-popup-content td { white-space:normal; overflow-wrap:anywhere; }
   #wui-app .leaflet-popup-content:focus-visible { outline:2px solid #176B70; outline-offset:3px; }
   #wui-app .leaflet-popup-close-button { width:28px; height:28px; line-height:28px; background:#fff; border-radius:0 12px 0 0; }
+  #wui-app .dashboard-fullscreen-button { padding:0; border:0; font:bold 18px Arial,sans-serif; }
+  #wui-app .wui-fullscreen-notice { flex:none; display:flex; align-items:center; justify-content:center;
+    gap:8px; background:var(--wui-selected); color:var(--wui-ink); font-size:13px; line-height:1.35; }
+  #wui-fullscreen-status:not(:empty) { padding:6px 0 6px 12px; }
+  #wui-app #wui-fullscreen-dismiss { flex:none; min-width:44px; min-height:44px; margin-right:4px;
+    border:0; background:transparent; color:var(--wui-teal); font-weight:bold; text-decoration:underline; }
+  #wui-app #wui-fullscreen-dismiss:focus-visible { outline-offset:-3px; }
   #wui-app:fullscreen { width:100%; height:100%; }
   @media(max-width:850px) {
     #wui-app .wui-header { min-height:66px; padding:10px 12px; gap:10px; }
@@ -508,6 +515,10 @@ nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset
     <span class="wui-header-tag">THREE-COUNTY STUDY</span>
   </header>
   <nav class="portfolio-phase-nav wui-phase-nav" aria-label="Project phases"><span aria-current="page">Dashboard</span><a href="./ml/">ML case study</a><a href="./history/">Timeline + ML comparison</a><a href="./forecasting/">Forecasting</a></nav>
+  <div class="wui-fullscreen-notice">
+    <span id="wui-fullscreen-status" role="status" aria-atomic="true"></span>
+    <button id="wui-fullscreen-dismiss" type="button" aria-label="Dismiss fullscreen message" hidden>Dismiss</button>
+  </div>
   <div class="wui-body">
     <button id="wui-sidebar-backdrop" class="wui-backdrop" type="button" aria-label="Close map sidebar" tabindex="-1"></button>
     <aside id="wui-sidebar" class="wui-sidebar" aria-label="Map layers and legend" aria-hidden="true">
@@ -737,5 +748,5 @@ nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset
   </div>
 </div>
 </body>
-<script defer src="assets/app.js?v=facility-clusters"></script>
+<script defer src="assets/app.js?v=fullscreen-feedback"></script>
 </html>

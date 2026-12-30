@@ -189,9 +189,106 @@ async function checkViews(page) {
       !dashboardMap.getCenter().equals(before) && dashboardMap.getBounds().contains(dashboardViewBounds[id]),
       { id, before });
   }
-  for (const full of [true, false]) {
+}
+
+async function checkFullscreenState(page, full) {
+  const label = full ? 'Exit fullscreen map' : 'Open fullscreen map';
+  const button = page.getByRole('button', { name: label, exact: true });
+  await button.waitFor();
+  assert.equal(await button.getAttribute('title'), label);
+  assert.ok(await page.evaluate(full => document.fullscreenElement ===
+    (full ? document.getElementById('wui-app') : null), full));
+}
+
+// Override just one operation for a single click, then restore the native method.
+async function denyFullscreen(page, exiting, failure) {
+  const method = exiting ? 'exitFullscreen' : 'requestFullscreen';
+  await page.evaluate(({ method, failure }) => {
+    const target = method === 'exitFullscreen' ? document : document.getElementById('wui-app');
+    Object.defineProperty(target, method, { configurable: true, value() {
+      if (failure === 'event') {
+        target.dispatchEvent(new Event('webkitfullscreenerror', { bubbles: true }));
+        return;
+      }
+      const error = new TypeError('Fullscreen denied for this test');
+      if (failure === 'throw') throw error;
+      return Promise.reject(error);
+    } });
+  }, { method, failure });
+  try {
     await page.locator('.dashboard-fullscreen-button').click();
-    await page.waitForFunction(expected => !!document.fullscreenElement === expected, full);
+    const notice = page.locator('#wui-fullscreen-status');
+    await notice.waitFor();
+    assert.match(await notice.innerText(), exiting ? /could not exit fullscreen/i : /fullscreen unavailable/i);
+    await checkFullscreenState(page, exiting);
+    await page.locator('#wui-basemap-status button').click({ trial: true });
+    assert.ok(await notice.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 &&
+        rect.bottom <= document.querySelector('.wui-body').getBoundingClientRect().top;
+    }), 'Fullscreen message overlaps the map or exceeds the viewport');
+  } finally {
+    await page.evaluate(method => {
+      const target = method === 'exitFullscreen' ? document : document.getElementById('wui-app');
+      delete target[method];
+    }, method);
+  }
+}
+
+async function checkFullscreen(page, exerciseDenials) {
+  const button = page.locator('.dashboard-fullscreen-button');
+  const dismiss = page.getByRole('button', { name: 'Dismiss fullscreen message' });
+  await checkFullscreenState(page, false);
+  for (const full of [true, false]) {
+    await button.click();
+    await checkFullscreenState(page, full);
+  }
+  if (!exerciseDenials) return;
+  const zoom = await page.evaluate(() => dashboardMap.getZoom());
+  await denyFullscreen(page, false, 'reject');
+  await dismiss.press('Enter');
+  assert.ok(await button.evaluate(el => document.activeElement === el));
+  assert.ok(await page.locator('#wui-fullscreen-status').isHidden());
+  await denyFullscreen(page, false, 'event');
+  await dismiss.click();
+  await denyFullscreen(page, false, 'throw');
+  assert.equal(await page.evaluate(() => dashboardMap.getZoom()), zoom);
+  assert.equal(await page.locator('#wui-map-view').inputValue(), 'all');
+  await checkPolygons(page, initial);
+  await button.press('Space');
+  await checkFullscreenState(page, true);
+  assert.ok(await dismiss.isHidden());
+  await denyFullscreen(page, true, 'reject');
+  await dismiss.click();
+  await denyFullscreen(page, true, 'throw');
+  // Exit outside the control to exercise the same state change as browser Escape.
+  await page.evaluate(() => document.exitFullscreen());
+  await checkFullscreenState(page, false);
+  assert.ok(await dismiss.isHidden());
+  assert.ok(await page.locator('#wui-fullscreen-status').isHidden());
+}
+
+async function checkUnavailableFullscreen(page, url) {
+  // Test browser-enforced policy and missing APIs on independent document loads.
+  await page.route(url, async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'permissions-policy': 'fullscreen=()' } });
+  }, { times: 1 });
+  for (const mode of ['policy', 'missing']) {
+    if (mode === 'missing') {
+      await page.addInitScript(() => {
+        for (const key of ['requestFullscreen', 'webkitRequestFullscreen', 'mozRequestFullScreen', 'msRequestFullscreen']) {
+          Object.defineProperty(Element.prototype, key, { value: undefined });
+        }
+      });
+    }
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.testDashboardReady);
+    assert.equal(await page.evaluate(() => document.fullscreenEnabled), mode !== 'policy');
+    assert.ok(await page.locator('.dashboard-fullscreen-control').isHidden());
+    assert.ok(await page.locator('#wui-fullscreen-status').isHidden());
+    await checkPolygons(page, initial);
+    await checkViews(page);
   }
 }
 
@@ -229,7 +326,13 @@ async function checkFacilities(page, detailed) {
     assert.deepEqual(counts, [inventory.layers[id].count], id + ' marker count');
     if (detailed && id === 'hospitals') {
       const zoom = await page.evaluate(() => dashboardMap.getZoom());
-      await cluster.click();
+      // After a resize, the first cluster in DOM order can sit behind the basemap warning.
+      const clickable = await page.waitForFunction(() =>
+        Array.from(document.querySelectorAll('.wui-facility-cluster')).find(el => {
+          const rect = el.getBoundingClientRect();
+          return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === el;
+        }));
+      await clickable.asElement().click();
       await page.waitForFunction(zoom => dashboardMap.getZoom() > zoom &&
         !document.querySelector('.leaflet-zoom-anim, .leaflet-cluster-anim'), zoom);
       await featureDetails(page, true);
@@ -350,6 +453,8 @@ async function verifyPage(page, url, width) {
   await checkPolygons(page, initial);
   await featureDetails(page, false);
   await checkViews(page);
+  const exerciseFullscreen = detailed || width === 390;
+  await checkFullscreen(page, exerciseFullscreen);
   await checkControls(page, mobile);
   if (detailed) await checkPending(page, url);
   await input(page, 'wui').check();
@@ -366,6 +471,11 @@ async function verifyPage(page, url, width) {
   assert.equal(failedFire, detailed ? 1 : 0);
   assert.equal(png, 1, 'Expected one hazard image response');
   assert.deepEqual(data.sort(), Object.keys(inventory.layers).map(id => url + layerPath(id)).sort());
+  if (exerciseFullscreen) {
+    await checkUnavailableFullscreen(page, url);
+    assert.deepEqual(errors, []);
+    console.log('Verified fullscreen denial, recovery, permissions policy and missing APIs at width ' + width);
+  }
 }
 
 async function main() {
