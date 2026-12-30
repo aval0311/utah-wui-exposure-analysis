@@ -1,26 +1,48 @@
 # Review a WUI publication
 
-The notebook exports a standalone dashboard for one analytical run. The hosted
-dashboard uses a separate HTML page, JavaScript, CSS, a hazard raster and ten
-map layers. A new run does not rebuild those layers. Never copy its HTML over
-[the hosted dashboard](docs/index.html).
+Use this guide to check the published Utah wildfire exposure analysis or
+review a new notebook run before publication. You can run the first checks
+with Python alone. Reproducing the analysis requires the [v3 data snapshot](data/README.md),
+which is pending public release.
+
+| Task | Where to start |
+| --- | --- |
+| Run the tests or preview the site locally | [Check a fresh checkout](#check-a-fresh-checkout) |
+| Check the analytical environment and inputs | [Verify a v3 snapshot](#verify-a-v3-snapshot) |
+| Determine how a run compares with the accepted results | [Identify the run](#identify-the-run) |
+| Compare the parallel and serial raster outputs | [Check serial and Dask agreement](#check-serial-and-dask-agreement) |
+| Prepare a review copy outside the repository | [Stage a completed run](#stage-a-completed-run) |
+| Test the map layers and browser controls | [Verify the dashboard](#verify-the-dashboard) |
+| Review the proposed changes before merging | [Review the proposal](#review-the-proposal) |
+
+The [live dashboard](https://aval0311.github.io/utah-wui-exposure-analysis/)
+loads ten map layers and a hazard raster using separate HTML, JavaScript and
+CSS files. The notebook exports a standalone dashboard for one run. It does
+not rebuild the hosted layers. **Never overwrite the [hosted HTML source](docs/index.html)
+with the notebook export.**
 
 ## Check a fresh checkout
 
-Run these commands from the repository root with Python 3.12 or later. The
-publication checks use the standard library. They need neither the analytical
-snapshot nor a network connection.
+Run both test suites from the repository root with Python 3.12 or later.
+They use the standard library, public tables, figures, metadata and a small
+stand-in for the standalone HTML. They run offline without the analytical snapshot.
 
 ```sh
 python -B -m unittest discover -s tests -p "test*publication*.py" -v
 python -B -m unittest discover -s tests -p test_serial_equivalence.py -v
+```
+
+### Optional local preview
+
+Start a local server from the repository root after the tests finish.
+
+```sh
 python -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
-The tests use public tables, figures and metadata with a small stand-in for the
-standalone HTML. Visit [the local dashboard](http://127.0.0.1:8000/) over HTTP.
-Opening the HTML file directly can prevent layers from loading. The browser needs
-internet access for the basemap.
+Open the [local dashboard](http://127.0.0.1:8000/) in your browser.
+Opening the HTML file directly can prevent layers from loading. The basemap
+requires internet access. Press **Ctrl+C** in the terminal to stop the server.
 
 ## Verify a v3 snapshot
 
@@ -104,21 +126,22 @@ remains tied to the historical run.
 
 ## Stage a completed run
 
-Use a separate data workspace. The exporter reads the notebook's completed v3
-outputs from `WORKSPACE/outputs/publication/RUN_ID/`. Replace the example paths
-below. Choose a **new** review folder outside both the repository and the workspace.
-Its parent must already exist.
+Use a separate data workspace. The exporter reads completed notebook runs
+from `WORKSPACE/outputs/publication/RUN_ID/`. Replace the example paths and
+use the **same run ID in all three commands** so the dry run checks the exact
+run you stage and verify. Choose a **new** review folder outside both the
+repository and the workspace. Its parent must already exist.
 
 ```sh
-python scripts/export_publication.py ../workspace --dry-run
+python scripts/export_publication.py ../workspace --run ../workspace/outputs/publication/RUN_ID --dry-run
 python scripts/export_publication.py ../workspace --run ../workspace/outputs/publication/RUN_ID --stage ../wui-review
 python scripts/export_publication.py ../workspace --run ../workspace/outputs/publication/RUN_ID --verify-stage ../wui-review
 ```
 
-With no action the exporter runs a dry run. For a release, specify the same
-`--run` in each command. This checks only that run. Automatic selection searches
-newest first and reports each run explicitly marked as having failed analytical
-QA. A missing manifest in a run directory, an invalid record or a failed check
+The exporter defaults to a dry run. If you omit `--run`, it searches newest
+first and selects the first run that passes analytical QA. It reports each
+run it skips because QA failed.
+A missing manifest in a run directory, an invalid record or a failed check
 on the selected run stops the export. The ML viewer, builder and site exporter
 also check the hosted release metadata and the 50 expected ML files.
 

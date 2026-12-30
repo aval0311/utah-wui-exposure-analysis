@@ -100,6 +100,20 @@ lists 225 files from [commit `4977792`](https://github.com/aval0311/utah-wui-exp
 It excludes itself. Its paths are relative to the repository root at that commit.
 Use this manifest only for that snapshot.
 
+## Historical release documents
+
+Two files from the root of [commit `4977792`](https://github.com/aval0311/utah-wui-exposure-analysis/commit/4977792a9873713b0f6bab386716e5c4ad889e34)
+are preserved unchanged alongside the October 16, 2026 manifest. To verify
+their Git contents, use the original root filenames in that manifest.
+
+- [RELEASE_NOTES.md](history/2026-10-16-4977792/RELEASE_NOTES.md) describes
+  the v3 exposure analysis. Wildfire occurrence modeling was still planned
+  at that stage. The [project overview](../README.md#can-past-records-help-predict-wildfire-occurrence)
+  covers the subsequent ML and forecasting studies.
+- [replacement_manifest.json](history/2026-10-16-4977792/replacement_manifest.json)
+  records a completed replacement of four screenshots with analytical figures.
+  No further removal is needed.
+
 ## Retained evidence
 
 benchmark_summary.json, benchmark_runs/, benchmark_comparisons/, step4_report.txt,
