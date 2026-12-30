@@ -14,7 +14,8 @@ const { parseArgs } = require('node:util');
 const root = path.resolve(__dirname, '..');
 const inventory = JSON.parse(fs.readFileSync(path.join(root, 'evidence/dashboard_inventory.json')));
 const prefix = '/utah-wui-exposure-analysis/';
-const viewports = [[1366, 768], [1920, 1080], [1280, 720], [768, 1024], [390, 844], [360, 800]];
+const viewports = [[1366, 768], [1920, 1080], [1280, 720], [768, 1024], [390, 844], [360, 800],
+  [320, 568, true], [844, 390, true]];
 const counties = ['salt-lake', 'utah', 'washington'];
 const initial = [...counties, 'exposure'];
 const facilities = ['fire', 'police', 'schools', 'shelters', 'hospitals'];
@@ -194,7 +195,18 @@ async function featureDetails(page, facility, expected) {
   const { x, y } = await point.jsonValue();
   await page.mouse.move(x, y);
   const hasText = facility ? /Hospitals\/Medical Facilities/ : /Block Group GEOID/;
-  await page.locator('.leaflet-tooltip').filter({ hasText }).first().waitFor();
+  const preview = page.locator('.leaflet-tooltip').filter({ hasText }).first();
+  await preview.waitFor();
+  // A visible tooltip can still be clipped by Leaflet's overflow boundary.
+  const fits = await preview.evaluate(el => {
+    const map = el.closest('.leaflet-container').getBoundingClientRect();
+    const content = document.createRange();
+    content.selectNodeContents(el);
+    return [el.getBoundingClientRect(), ...content.getClientRects()].every(box =>
+      box.left >= map.left && box.right <= map.right &&
+      box.top >= map.top && box.bottom <= map.bottom);
+  });
+  assert.ok(fits, 'Clipped ' + (facility ? 'facility' : 'block group') + ' preview');
   await page.mouse.click(x, y);
   const popup = page.locator('.leaflet-popup-content');
   await popup.waitFor();
@@ -212,7 +224,80 @@ async function featureDetails(page, facility, expected) {
     return content.scrollWidth <= content.clientWidth &&
       rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
   });
+  await checkNotice(page);
   await page.locator('.leaflet-popup-close-button').click();
+  await popup.waitFor({ state: 'detached' });
+}
+
+async function checkNotice(page) {
+  const notice = page.locator('#wui-basemap-status');
+  await notice.getByRole('button', { name: 'Retry basemap' }).click({ trial: true });
+  assert.ok(await notice.evaluate(el => {
+    const map = dashboardMap.getContainer().getBoundingClientRect();
+    const row = el.getBoundingClientRect();
+    return row.top >= map.bottom && row.bottom <= innerHeight &&
+      row.left >= 0 && row.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+  }), 'Basemap warning covers the map or extends beyond the viewport');
+}
+
+// Keep the mouse checks above and exercise a real tap in a touch-only context.
+async function checkTouchRecovery(page, tile) {
+  await page.locator('#wui-sidebar-toggle').tap();
+  await input(page, 'imagery').tap();
+  await page.locator('#wui-sidebar-close').tap();
+  await page.locator('#wui-sidebar').waitFor({ state: 'hidden' });
+
+  // Center on a known block group. Catch even a preview that flashes before the popup opens.
+  const point = await page.evaluate(() => {
+    const center = [40.4770182, -111.8968772];
+    dashboardMap.setView(center, 15, { animate: false });
+    dashboardMap.on('tooltipopen', ({ tooltip }) => {
+      const el = tooltip.getElement();
+      if (el.matches('.wui-detail-tooltip') && el.checkVisibility()) window.testPreviewShown = true;
+    });
+    const box = dashboardMap.getContainer().getBoundingClientRect();
+    const offset = dashboardMap.latLngToContainerPoint(center);
+    return { x: box.left + offset.x, y: box.top + offset.y };
+  });
+  await page.touchscreen.tap(point.x, point.y);
+  const popup = page.getByRole('region', { name: 'Map feature details' });
+  await popup.waitFor();
+  assert.match(await popup.innerText(), /490351128311/);
+  assert.ok(!await page.evaluate(() => window.testPreviewShown), 'Duplicate touch preview');
+  const notice = page.locator('#wui-basemap-status');
+  const retry = notice.getByRole('button', { name: 'Retry basemap' });
+  await checkNotice(page);
+  await popup.press('End');
+  await page.waitForFunction(() => {
+    const content = document.querySelector('.leaflet-popup-content');
+    const row = content.querySelector('tr:last-child').getBoundingClientRect();
+    const box = content.getBoundingClientRect();
+    return content.scrollWidth <= content.clientWidth && row.bottom <= box.bottom + 1 &&
+      row.bottom <= document.querySelector('#wui-basemap-status').getBoundingClientRect().top;
+  });
+
+  // A failed retry must keep the warning and the selected feature accessible.
+  const imagery = request => tile.test(request.url()) && request.url().includes('/World_Imagery/');
+  await Promise.all([page.waitForRequest(imagery), retry.press('Enter')]);
+  await notice.getByText(/Basemap incomplete/).waitFor();
+  assert.ok(await retry.evaluate(el => el === document.activeElement));
+  assert.ok(await popup.isVisible());
+
+  // Only the selected layer recovers. Return a local one-pixel tile without contacting Esri.
+  const body = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await page.route(tile, route => imagery(route.request())
+    ? route.fulfill({ contentType: 'image/png', body }) : route.abort());
+  await Promise.all([page.waitForRequest(imagery), retry.press('Enter')]);
+  await notice.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => {
+    const map = dashboardMap.getContainer();
+    const image = map.querySelector('img.leaflet-tile-loaded[src*="World_Imagery"]');
+    return image?.naturalWidth && dashboardMap.getSize().y === map.clientHeight;
+  });
+  assert.match(await popup.innerText(), /490351128311/);
+  assert.ok(await popup.evaluate(el => el === document.activeElement &&
+    el.scrollHeight - el.scrollTop - el.clientHeight <= 1), 'Retry lost popup focus or scroll position');
+  await page.locator('.leaflet-popup-close-button').tap();
   await popup.waitFor({ state: 'detached' });
 }
 
@@ -442,7 +527,7 @@ async function checkFacilities(page, url, detailed, mobile) {
     nearbyCount += nearby;
     if (detailed && id === 'hospitals') {
       const zoom = await page.evaluate(() => dashboardMap.getZoom());
-      // After a resize, the first cluster in DOM order can sit behind the basemap warning.
+      // After a resize, the first cluster in DOM order can sit outside the map.
       const clickable = await page.waitForFunction(() =>
         Array.from(document.querySelectorAll('.wui-facility-cluster')).find(el => {
           const rect = el.getBoundingClientRect();
@@ -537,7 +622,7 @@ async function checkControls(page, mobile) {
   }
 }
 
-async function verifyPage(page, url, width) {
+async function verifyPage(page, url, width, touch) {
   const detailed = width === 1366;
   const mobile = width <= 850;
   const errors = [];
@@ -595,6 +680,11 @@ async function verifyPage(page, url, width) {
       });
   }), 'Phase navigation does not fit the viewport');
   await checkPolygons(page, initial);
+  if (touch) {
+    await checkTouchRecovery(page, tile);
+    assert.deepEqual(errors, []);
+    return;
+  }
   await checkBlockMeasurements(page);
   await featureDetails(page, false);
   await checkViews(page);
@@ -642,12 +732,12 @@ async function main() {
     });
     console.log('Chromium ' + browser.version());
     const completed = new Set();
-    for (const [width, height] of viewports) {
-      const page = await browser.newPage({ viewport: { width, height } });
+    for (const [width, height, touch = false] of viewports) {
+      const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
       const size = width + 'x' + height;
       console.log('Checking ' + size);
       try {
-        await verifyPage(page, url, width);
+        await verifyPage(page, url, width, touch);
         completed.add(size);
       } catch (error) {
         console.error('Dashboard check failed at ' + size);
@@ -665,9 +755,9 @@ async function main() {
       }
       await page.close();
     }
-    assert.ok(completed.size >= 6, 'Expected at least six distinct dashboard viewports');
+    assert.ok(completed.size >= 8, 'Expected at least eight distinct dashboard viewports');
     console.log(`PASS: ${completed.size} viewports, ${Object.keys(inventory.layers).length} JSON layers, ` +
-      'measurements, exposure help, hazard, controls, retry and pending toggle. Esri tiles blocked.');
+      'measurements, exposure help, hazard, controls, retry, pending toggle and touch recovery. Esri tiles blocked.');
   } finally {
     server.close();
     await browser?.close();

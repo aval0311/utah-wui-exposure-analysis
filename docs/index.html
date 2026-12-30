@@ -397,32 +397,48 @@
     color:#172432; font-size:13px; font-weight:700; line-height:1;
     box-shadow:0 0 0 1px white, 0 1px 4px #0005;
   }
-  #wui-app .wui-facility-cluster::after {
-    content:attr(aria-label); display:none; position:absolute;
+  #wui-app .wui-cluster-label {
+    display:none; position:absolute;
     bottom:calc(100% + 6px); left:50%; transform:translateX(-50%);
-    width:max-content; padding:5px 8px; border-radius:4px;
+    padding:5px 8px; border-radius:4px; line-height:1.25;
     background:#fff; box-shadow:0 1px 5px #0005; color:#172432;
     font-size:12px; font-weight:600; pointer-events:none;
   }
   #wui-app .wui-facility-cluster:focus-visible {
     outline:2px solid #172432; outline-offset:2px; z-index:100000 !important;
   }
-  #wui-app .wui-facility-cluster:focus-visible::after { display:block; }
+  #wui-app .wui-facility-cluster:focus-visible .wui-cluster-label { display:block; }
   @media (hover:hover) {
     #wui-app .wui-facility-cluster:hover { z-index:100000 !important; }
-    #wui-app .wui-facility-cluster:hover::after { display:block; }
+    #wui-app .wui-facility-cluster:hover .wui-cluster-label { display:block; }
   }
   #wui-app .wui-facility-dot { width:9px; height:9px; border-radius:50%; margin:0 5px 0 4px; flex:none; }
   #wui-app .wui-muted { color:var(--wui-muted); font-size:12px; margin:0; }
   #wui-app .wui-footer { flex:none; padding:10px 16px; border-top:1px solid var(--wui-line);
     background:#EAF0F3; color:var(--wui-muted); font-size:10px; line-height:1.5; }
   #wui-app .wui-footer strong { color:var(--wui-ink); }
-  #wui-app .wui-map-stage { flex:1; position:relative; min-width:0; min-height:0; background:#E4EBE8; }
-  #wui-app .wui-map-stage > .folium-map { position:absolute !important; inset:0 !important;
-    width:100% !important; height:100% !important; margin:0 !important; }
-  /* On short screens, keep the picker alongside Zoom so it stays on the map. */
-  @media(max-height:500px) {
-    #wui-app .leaflet-top.leaflet-left .wui-map-view { position:absolute; top:0; left:100%; }
+  #wui-app .wui-map-stage { flex:1; position:relative; display:flex; flex-direction:column;
+    min-width:0; min-height:0; background:#E4EBE8; }
+  /* Keep the status row outside Leaflet's drawing area, inside the modal drawer's inert region. */
+  #wui-app .wui-map-stage > .folium-map {
+    flex:1; min-height:0; height:auto; margin:0; container:wui-map / size;
+  }
+  /* Fit the controls to the space left after navigation and notices. */
+  @container wui-map (min-height:270px) and (max-height:330px) {
+    #wui-app .leaflet-top .leaflet-control { margin-top:6px; }
+    #wui-app .leaflet-bottom.leaflet-left { left:60px; }
+    #wui-app .leaflet-control-scale { font-size:12px; margin-bottom:4px; }
+    #wui-app .leaflet-control-attribution { font-size:11px; }
+  }
+  @container wui-map (max-height:270px) {
+    #wui-app .leaflet-top.leaflet-left { display:grid; grid-template-columns:auto auto; align-items:start; }
+    #wui-app .leaflet-control-zoom { grid-row:span 2; }
+  }
+  @container wui-map (max-height:230px) {
+    #wui-app .leaflet-top.leaflet-left { grid-template-columns:repeat(3,auto); }
+  }
+  @container wui-map (max-height:170px) {
+    #wui-app .leaflet-top.leaflet-left, #wui-app .leaflet-control-zoom { display:flex; }
   }
   #wui-app .wui-map-view label {
     position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
@@ -436,6 +452,23 @@
   #wui-app .wui-backdrop { display:none; }
   #wui-app .dashboard-mouse-position { color:var(--wui-ink); border-color:var(--wui-line); font-size:10px; }
   #wui-app .leaflet-control-scale { margin-bottom:8px; }
+  /* A preview may be wider than either side of its feature. Wrap before positioning it. */
+  #wui-app .leaflet-tooltip, #wui-app .wui-cluster-label {
+    width:max-content; max-width:min(430px, calc(100vw - 76px));
+    white-space:normal; overflow-wrap:anywhere;
+  }
+  #wui-app .leaflet-tooltip table { max-width:100%; }
+  #wui-app .leaflet-tooltip td { min-width:calc(12ch + 4px); }
+  #wui-app .leaflet-tooltip.wui-shifted::before { display:none; }
+  #wui-app .leaflet-tooltip.wui-compact { padding:4px; line-height:1.2; }
+  #wui-app .leaflet-tooltip.wui-compact table { border-spacing:0; }
+  #wui-app .leaflet-tooltip.wui-compact th { padding-block:1px; }
+  /* If only two rows fit, preview the GEOID and WUI percentage. All rows remain in the popup. */
+  #wui-app .wui-summary tr:not(:first-child):not(:nth-child(3)) { display:none; }
+  /* Touch-only devices use the full tap popup. County and WUI labels have no popup. */
+  @media (hover:none) and (pointer:coarse) and (any-hover:none) {
+    #wui-app .wui-detail-tooltip { display:none; }
+  }
   #wui-app.wui-detail-open .leaflet-tooltip { visibility:hidden; }
   #wui-app .wui-facility-chooser { display:grid; gap:6px; }
   #wui-app .wui-facility-chooser h3 { margin:0 0 4px; font-size:15px; }
@@ -490,7 +523,7 @@ nav.portfolio-phase-nav a:hover{background:#d1e4e2!important;text-decoration:und
 nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset:2px}
 @media(max-width:480px){nav.portfolio-phase-nav{gap:4px!important;padding:8px!important}nav.portfolio-phase-nav a,nav.portfolio-phase-nav span{padding:7px 9px!important;font-size:12px}}
 @media print{nav.portfolio-phase-nav{display:none!important}}
-</style><link rel="stylesheet" href="assets/performance.css?v=map-view-icon"/>
+</style><link rel="stylesheet" href="assets/performance.css?v=basemap-status"/>
 </head>
 <body>
     
@@ -743,10 +776,13 @@ nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset
           <option value="custom" disabled hidden>Custom view</option>
         </select>
       </div>
-      <div id="wui-basemap-status" role="status" hidden></div>
+      <div id="wui-basemap-status" hidden>
+        <span role="status" aria-atomic="true"></span>
+        <button type="button">Retry basemap</button>
+      </div>
     </main>
   </div>
 </div>
 </body>
-<script defer src="assets/app.js?v=measurement-precision"></script>
+<script defer src="assets/app.js?v=basemap-status"></script>
 </html>
