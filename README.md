@@ -2,54 +2,61 @@
 
 **[Explore the interactive map](https://aval0311.github.io/utah-wui-exposure-analysis/)** · [Read the analysis notebook](notebooks/utah_wui_exposure_analysis.ipynb) · [See the forecasting results](https://aval0311.github.io/utah-wui-exposure-analysis/forecasting/)
 
-I built a Python pipeline to estimate how many people and homes fall within Utah’s mapped high-risk wildland–urban interface (WUI), where development meets or mixes with wildland vegetation.
+I built a Python pipeline to estimate wildfire exposure across three Utah counties. An estimated **19,192 residents and 6,933 housing units** fall within the mapped high-risk wildland–urban interface (WUI), where development meets or mixes with wildland vegetation.
 
-Across Salt Lake, Utah and Washington counties, I estimated **19,192 residents and 6,933 housing units** within the mapped WUI. Washington County had the highest estimated share of residents in the WUI at **4.16%**, compared with 0.92% in Utah County and 0.38% in Salt Lake County.
+In Washington County, an estimated **8,176 residents** lived in the mapped WUI. That represents **4.16%** of the county’s population, compared with 0.92% in Utah County and 0.38% in Salt Lake County.
 
-![Washington County leads the three counties in estimated residents, housing units and share of residents within the mapped WUI.](images/county_exposure.png)
+![Estimated population, housing units and share of residents in the mapped WUI by county. Washington County leads all three measures.](images/county_exposure.png)
 
-*I allocated population and housing estimates by the share of each Census block group that overlaps the WUI. This assumes an even distribution within each block group. The method cannot locate individual homes.* [View the county estimates](outputs/tables/county_exposure.csv)
+*I used 2024 American Community Survey five-year estimates and 2020 Census block group boundaries. I allocated residents and housing units in proportion to the area inside the WUI. This assumes an even distribution within each block group and cannot locate individual homes.* [View the county estimates](outputs/tables/county_exposure.csv)
 
 ## What the map shows
 
-- **Community exposure.** Select a block group to see the percentage of its area within the WUI and the estimated number of residents and housing units in that overlap.
+The map opens on Salt Lake and Utah counties. Use the folded-map icon to switch to **Washington County**.
+
+- **Community exposure.** Select a block group to see the share of its area inside the WUI and the estimated number of residents and housing units in that overlap.
 - **Critical facilities.** Of 1,823 [facility records](outputs/tables/facility_proximity.csv), 27 fell inside the WUI and another 178 were within one mile. Distances are straight-line measurements to mapped WUI within the study area.
 - **Relative wildfire hazard.** I combined fuels, vegetation dryness, slope, aspect, historical wildfire occurrence and human activity on a 30 m grid. This [screening index](images/hazard_overview.png) is separate from the mapped WUI boundaries. It does not estimate a property’s probability of burning.
 
-The map opens on Salt Lake and Utah counties. To explore Washington County, use the folded-map icon and select **Washington County**.
-
 ## Can past records help predict wildfire occurrence?
 
-I tested two questions using historical records from 2001–2021. For each of 997 county-clipped grid cells, I estimated the annual probability of at least one **recorded wildfire discovery**. The cells include land outside the WUI.
+Using records from 2001–2021, I estimated the annual probability of at least one **recorded wildfire discovery** in a grid cell. Both studies evaluated 8,588 eligible cell-years from 2013 to 2021 across 997 county-clipped cells, including land outside the WUI.
 
-| Question | Result from 2013–2021 |
-| --- | --- |
-| [How well did the models generalize to held-out areas?](https://aval0311.github.io/utah-wui-exposure-analysis/ml/) | Calibrated XGBoost reduced mean annual probability error (Brier score) by about 1% relative to the past training rate. Raw XGBoost captured slightly more positives in the highest-ranked 10% of cells. |
-| [Could terrain and climate beat a location’s own fire history?](https://aval0311.github.io/utah-wui-exposure-analysis/forecasting/) | Smoothed cell history beat the primary calibrated logistic model in **all nine years**. The model’s mean annual Brier score was 4.91% higher, so I retained the historical baseline. |
+**[How well did predictions transfer to held-out locations?](https://aval0311.github.io/utah-wui-exposure-analysis/ml/)**
 
-The [interactive timeline](https://aval0311.github.io/utah-wui-exposure-analysis/history/) compares predictions with recorded fires. Across the three counties, calibrated XGBoost overpredicted in eight years. In 2020 the model expected about 74 cells with a recorded fire. The observed count was 112. Changes in reporting and missing labels complicate that comparison.
+Calibrated XGBoost reduced mean annual probability error (Brier score) by about 1% compared with using the historical fire rate in the training data. Raw XGBoost captured slightly more cells with recorded fires in its highest-ranked 10%. I used these years to help select the model.
 
-These retrospective studies used different validation designs. Cell size affects rankings, and the exact climate data available at each historical forecast date are unverified. See the [area analysis](docs/ml/AREA_AUDIT.md) and [predictor availability review](forecasting_code/specification/predictor_availability_audit.md).
+**[Did terrain and climate improve next-year forecasts at familiar locations?](https://aval0311.github.io/utah-wui-exposure-analysis/forecasting/)**
+
+A baseline using each cell’s smoothed fire history beat the primary calibrated logistic regression model in **all nine years**. The regression model’s mean annual Brier score was **4.91% higher**, so I retained the baseline.
+
+Calibrated XGBoost overestimated the number of cells with recorded fires in eight of nine years. The [interactive timeline](https://aval0311.github.io/utah-wui-exposure-analysis/history/) shows the exception. In 2020, **112 of 874 eligible cells** had a recorded fire, compared with about 74 expected.
+
+Changes in reporting and missing labels complicate that comparison. [Cell size affects rankings](docs/ml/AREA_AUDIT.md), and I could not verify [which climate data were available on each forecast date](forecasting_code/specification/predictor_availability_audit.md).
 
 ## How I built and tested the pipeline
 
-I used **GeoPandas and Shapely** to combine overlapping WUI polygons before estimating exposure, **Rasterio and rioxarray** to align raster inputs, and **Dask** to parallelize the final composite. The [dashboard](docs/) uses Folium and Leaflet to display the results and load optional layers on demand.
+I used **GeoPandas and Shapely** to combine overlapping WUI polygons before estimating exposure, **Rasterio and rioxarray** to align raster inputs, and **Dask** to parallelize the final composite. I built the dashboard with Folium and Leaflet so optional layers load on demand. [View the dashboard source](docs/)
 
 In a [matched local benchmark](evidence/step4_report.txt), four Dask workers reduced median raster computation and export time from **38.71 to 17.67 seconds** (a 2.19× speedup), using 1.86× the peak memory. All 96 output comparisons passed. The benchmark covers this processing stage only and predates the latest wildfire filter.
 
-[Raster implementation](src/wui/hpc.py) · [Grid and export tests](scripts/verify_hpc.py) · [Forecasting code](forecasting_code/) · [Coverage diagnostics](outputs/tables/hazard_coverage.csv)
+[Raster implementation](src/wui/hpc.py) · [Grid and export tests](scripts/verify_hpc.py) · [Forecasting implementation](forecasting_code/reference/experiment.py) · [Coverage diagnostics](outputs/tables/hazard_coverage.csv)
 
 ## Review and reproduce
 
-The map, [saved ML results](docs/ml/README.md) and executed notebook are available without installing software. From the repository root, run this check with Python 3.10 or later and the standard library.
+You can explore the map, [saved ML results](docs/ml/README.md) and executed notebook without installing software.
+
+**Verify the forecasting result.** From the repository root, run this command with Python 3.10 or later. It uses only the standard library.
 
 ```bash
 python -I -S forecasting_code/review.py
 ```
 
-It verifies the forecast package and recalculates the headline comparison from annual scores. The [12 synthetic tests](forecasting_code/VALIDATION.md) require the [numerical dependencies](forecasting_code/requirements.txt).
+This verifies the [forecasting package](forecasting_code/) and recalculates the comparison from saved annual scores without retraining models. The [12 synthetic tests](forecasting_code/VALIDATION.md) require the [numerical dependencies](forecasting_code/requirements.txt).
 
-To reproduce the exposure estimates, follow the [environment and data setup guide](data/README.md#environment-setup). The separate 27 GB snapshot is pending public release. The [ML viewer](docs/ml/REPRODUCIBILITY.md) displays saved evidence without the original training pipeline. The [forecasting package](forecasting_code/REPRODUCIBILITY.md) includes model code but requires separately preserved inputs for retraining.
+**Check the publication workflow.** The [fresh checkout instructions](RELEASE_HANDOFF.md#check-a-fresh-checkout) cover the [publication tests](tests/test_publication.py) and serial comparison checks. They run with Python 3.12 or later without the analytical snapshot or a network connection.
+
+**Reproduction limits.** Reproducing the exposure estimates requires the 27.34 GB v3 snapshot, which is pending public release. See the [setup guide](data/README.md#environment-setup). The [ML viewer](docs/ml/REPRODUCIBILITY.md) displays saved results. The [forecasting package](forecasting_code/REPRODUCIBILITY.md) includes model code and requires separately preserved inputs for retraining.
 
 <details>
 <summary>Preview the dashboard locally</summary>
