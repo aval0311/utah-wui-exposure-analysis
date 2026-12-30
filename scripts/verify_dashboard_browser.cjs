@@ -329,59 +329,117 @@ async function checkUnavailableFullscreen(page, url) {
   }
 }
 
-async function checkFacilities(page, detailed, mobile) {
+// Runs in the page. Compare against the original response, independent of the app's renderer.
+function checkFacilityPopups({ id, records }) {
+  const labels = new Map([
+    ['Distance to WUI:', 'Straight-Line Distance to WUI:'],
+    ['Block Group WUI:', 'Block Group Area in WUI (%):'],
+    ['WUI Proximity:', 'WUI Proximity Category:'],
+    ['WUI Proximity Screen:', 'One-Mile Proximity Screening:']
+  ]);
+  function fields(popup) {
+    const values = new Map();
+    for (const row of popup.querySelectorAll('tr')) {
+      if (row.cells.length !== 2) throw Error('Invalid facility row in ' + popup.id);
+      const label = row.cells[0].textContent.trim();
+      const value = row.cells[1].textContent.trim();
+      if (!label || !value || values.has(label)) {
+        throw Error('Invalid or duplicate field ' + label + ' in ' + popup.id);
+      }
+      values.set(label, value);
+    }
+    if (values.size !== 12) throw Error('Expected 12 facility fields in ' + popup.id);
+    return values;
+  }
+
+  // Even a name and coordinates together can repeat. Consume each source popup ID once.
+  const originals = new Map();
+  const template = document.createElement('template');
+  for (const record of records) {
+    template.innerHTML = record.popup;
+    const original = template.content.firstElementChild;
+    if (!original?.id || originals.has(original.id)) throw Error('Missing or duplicate source ID in ' + id);
+    originals.set(original.id, { original, record });
+  }
+  const counts = [];
+  const boundaries = [];
+  let inside = 0;
+  let nearby = 0;
+  dashboardMap.eachLayer(layer => {
+    if (!(layer instanceof L.MarkerClusterGroup)) return;
+    const markers = layer.getLayers();
+    counts.push(markers.length);
+    for (const marker of markers) {
+      if (!(marker instanceof L.CircleMarker) || !marker.getTooltip() || !marker.getPopup()) {
+        throw Error('Missing facility symbol, tooltip or popup');
+      }
+      const popup = marker.getPopup().getContent()(marker);
+      const source = originals.get(popup.id);
+      if (!source) throw Error('Unexpected or repeated ' + id + ' popup ' + popup.id);
+      originals.delete(popup.id);
+      const { original, record } = source;
+      const name = original.querySelector('h4').textContent.trim();
+      const { lat, lng } = marker.getLatLng();
+      if (lat !== record.position[0] || lng !== record.position[1] || marker.getTooltip().getContent() !== record.tooltip ||
+          popup.querySelector('h4').textContent.trim() !== name) {
+        throw Error('Mismatched ' + id + ' marker or title for ' + name);
+      }
+      const expected = fields(original);
+      const actual = fields(popup);
+      const isInside = expected.get('WUI Status:') === 'Inside High-Risk WUI';
+      const miles = expected.get('Distance to WUI:');
+      if (!/^\d+\.\d{2} miles$/.test(miles) || (isInside && miles !== '0.00 miles') ||
+          !expected.get('Block Group WUI:')?.endsWith('%') ||
+          !expected.has('WUI Proximity:') || !expected.has('WUI Proximity Screen:')) {
+        throw Error('Invalid source measurements for ' + name);
+      }
+      if (isInside) inside++;
+      else if (expected.get('WUI Proximity:') === 'Within 1 Mile of WUI') nearby++;
+      for (const [key, value] of expected) {
+        const label = labels.get(key) || key;
+        const shown = actual.get(label);
+        // Check both sides of each rounded boundary against explicit examples below.
+        if (key === 'Distance to WUI:' && !isInside && /^[015]\.00 miles$/.test(value)) {
+          boundaries.push([name, id, value, shown]);
+        } else if (shown !== value) {
+          throw Error(`${id} / ${name} / ${label} expected "${value}", got "${shown}"`);
+        }
+      }
+    }
+  });
+  if (originals.size) throw Error('Unmatched ' + id + ' popups: ' + originals.size);
+  return { counts, boundaries, inside, nearby };
+}
+
+async function checkFacilities(page, url, detailed, mobile) {
   const boundaryCases = [];
   let insideCount = 0;
+  let nearbyCount = 0;
   const cluster = page.locator('.wui-facility-cluster').first();
   for (const id of facilities) {
     const control = input(page, id);
-    await control.click();
+    let load = control;
     if (detailed && id === 'fire') {
-      const retry = page.locator('#wui-row-fire .wui-load-status button');
-      await retry.waitFor();
+      await control.click();
+      load = page.locator('#wui-row-fire .wui-load-status button');
+      await load.waitFor();
       assert.ok(!await control.isChecked() && !await cluster.isVisible());
       assert.ok(!await legend(page, id).isVisible());
-      await retry.click();
-      await retry.waitFor({ state: 'hidden' });
     }
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === url + layerPath(id) && r.status() === 200),
+      load.click()
+    ]);
+    if (load !== control) await load.waitFor({ state: 'hidden' });
     await legend(page, id).waitFor();
     await cluster.waitFor();
     assert.ok(await control.isChecked());
-    const { counts, boundaries, inside } = await page.evaluate(() => {
-      const counts = [];
-      const boundaries = [];
-      let inside = 0;
-      dashboardMap.eachLayer(layer => {
-        if (layer instanceof L.MarkerClusterGroup) {
-          const markers = layer.getLayers();
-          for (const marker of markers) {
-            if (!(marker instanceof L.CircleMarker) || !marker.getTooltip() || !marker.getPopup()) {
-              throw Error('Missing facility symbol, tooltip or popup');
-            }
-            const popup = marker.getPopup().getContent()(marker);
-            const fields = Object.fromEntries(Array.from(popup.querySelectorAll('tr'),
-              row => [row.cells[0].textContent.trim(), row.cells[1].textContent.trim()]));
-            const name = popup.querySelector('h4').textContent.trim();
-            const distance = fields['Straight-Line Distance to WUI:'];
-            if (!distance || !fields['WUI Proximity Category:'] || !fields['One-Mile Proximity Screening:'] ||
-                !fields['Block Group Area in WUI (%):']?.endsWith('%')) {
-              throw Error('Missing facility measurements for ' + name);
-            }
-            if (fields['WUI Status:'] === 'Inside High-Risk WUI') {
-              if (distance !== '0.00 miles') throw Error('Incorrect inside distance for ' + name);
-              inside++;
-            } else if (!/^\d+\.\d{2} miles$/.test(distance) || /^[015]\.00 miles$/.test(distance)) {
-              boundaries.push([name, distance]);
-            }
-          }
-          counts.push(markers.length);
-        }
-      });
-      return { counts, boundaries, inside };
-    });
+    const records = await response.json();
+    const { counts, boundaries, inside, nearby } = await page.evaluate(checkFacilityPopups, { id, records });
     assert.deepEqual(counts, [inventory.layers[id].count], id + ' marker count');
     boundaryCases.push(...boundaries);
     insideCount += inside;
+    nearbyCount += nearby;
     if (detailed && id === 'hospitals') {
       const zoom = await page.evaluate(() => dashboardMap.getZoom());
       // After a resize, the first cluster in DOM order can sit behind the basemap warning.
@@ -415,15 +473,16 @@ async function checkFacilities(page, detailed, mobile) {
   }
   // Include controls on the other side of each rounding boundary.
   assert.equal(insideCount, 27);
+  assert.equal(nearbyCount, 178);
   assert.deepEqual(boundaryCases.sort(), [
-    ['Canyon View Elementary School', 'Just over 1 mi'],
-    ["Goldminer's Daughter", 'Less than 0.01 mi'],
-    ['Granite Elementary School', '1.00 miles'],
-    ['Home Instead', 'Just over 5 mi'],
-    ['Monte Vista School', '5.00 miles'],
-    ['Paramount Health and Rehabilitation', 'Just over 5 mi'],
-    ['Park View School', '1.00 miles'],
-    ['Valley View Middle', '1.00 miles']
+    ['Canyon View Elementary School', 'shelters', '1.00 miles', 'Just over 1 mi'],
+    ["Goldminer's Daughter", 'schools', '0.00 miles', 'Less than 0.01 mi'],
+    ['Granite Elementary School', 'shelters', '1.00 miles', '1.00 miles'],
+    ['Home Instead', 'hospitals', '5.00 miles', 'Just over 5 mi'],
+    ['Monte Vista School', 'schools', '5.00 miles', '5.00 miles'],
+    ['Paramount Health and Rehabilitation', 'hospitals', '5.00 miles', 'Just over 5 mi'],
+    ['Park View School', 'schools', '1.00 miles', '1.00 miles'],
+    ['Valley View Middle', 'schools', '1.00 miles', '1.00 miles']
   ]);
 }
 
@@ -548,7 +607,7 @@ async function verifyPage(page, url, width) {
   await checkPolygons(page, [...initial, 'wui']);
   await checkOverlay(page);
   await input(page, 'wui').uncheck();
-  await checkFacilities(page, detailed, mobile);
+  await checkFacilities(page, url, detailed, mobile);
   if (mobile) {
     await page.locator('#wui-sidebar-close').click();
     assert.equal(await page.locator('#wui-sidebar').getAttribute('aria-hidden'), 'true');
