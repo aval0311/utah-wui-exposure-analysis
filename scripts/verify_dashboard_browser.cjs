@@ -223,6 +223,14 @@ async function featureDetails(page, facility, expected) {
     return content.scrollWidth <= content.clientWidth &&
       rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
   });
+  const notice = page.locator('#wui-basemap-status');
+  await notice.getByRole('button', { name: 'Retry basemap' }).click({ trial: true });
+  assert.ok(await notice.evaluate(el => {
+    const map = dashboardMap.getContainer().getBoundingClientRect();
+    const row = el.getBoundingClientRect();
+    return row.top >= map.bottom && row.bottom <= innerHeight &&
+      row.left >= 0 && row.right <= innerWidth && el.scrollWidth <= el.clientWidth;
+  }), 'Basemap warning covers the map or extends beyond the viewport');
   await page.locator('.leaflet-popup-close-button').click();
   await popup.waitFor({ state: 'detached' });
 }
@@ -453,7 +461,7 @@ async function checkFacilities(page, url, detailed, mobile) {
     nearbyCount += nearby;
     if (detailed && id === 'hospitals') {
       const zoom = await page.evaluate(() => dashboardMap.getZoom());
-      // After a resize, the first cluster in DOM order can sit behind the basemap warning.
+      // After a resize, the first cluster in DOM order can sit outside the map.
       const clickable = await page.waitForFunction(() =>
         Array.from(document.querySelectorAll('.wui-facility-cluster')).find(el => {
           const rect = el.getBoundingClientRect();

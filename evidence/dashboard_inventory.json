@@ -3,16 +3,16 @@
   "run_id": "20261012T180540Z_eb3fdcb7",
   "assets": {
     "index.html": {
-      "bytes": 42993,
-      "sha256": "b97b38b4bf045f178bede7f3889cd678a0a89ec24b8b7016b4739679abc0d370"
+      "bytes": 43853,
+      "sha256": "244263a5936a58a5346600e6e73c2a03588048b61511e515f38f93af2ae50c21"
     },
     "assets/app.js": {
-      "bytes": 79874,
-      "sha256": "0335afd10b60d43c846a730b3357c70035bb13f0b418be95ab3d6853735a16dc"
+      "bytes": 82343,
+      "sha256": "c48ec01478e05a77ac5c2dcb3c7275e3afe2348193959332311a4d400cc6ddcb"
     },
     "assets/performance.css": {
-      "bytes": 1194,
-      "sha256": "3fad3dc5e9a801ecb8567a44ec6690211b82bd7389222c87e6187eca69754731"
+      "bytes": 1427,
+      "sha256": "e6c91bdaf2d0d688f72595ed44e578cb5bd9de896e93ac44b388198493da5921"
     }
   },
   "layers": {

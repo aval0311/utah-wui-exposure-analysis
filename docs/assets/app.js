@@ -1041,20 +1041,72 @@ var deferredLayers = {
     return item.pending;
   }
 
-  var tileStatus = document.getElementById('wui-basemap-status');
-  basemaps.forEach(function(id) {
-    layers[id].on('tileerror',function(){
-      if (map.hasLayer(layers[id])) {
-        tileStatus.hidden=false;
-        tileStatus.textContent='Some background tiles are unavailable. Data layers remain available. ';
-        var retry=document.createElement('button'); retry.type='button'; retry.textContent='Retry basemap';
-        retry.onclick=function(){tileStatus.hidden=true; layers[id].redraw();};
-        tileStatus.append(retry);
+  const mapElement = map.getContainer();
+  const tileStatus = document.getElementById('wui-basemap-status');
+  const tileMessage = tileStatus.querySelector('[role="status"]');
+  const tileRetry = tileStatus.querySelector('button');
+  stage.insertBefore(mapElement, tileStatus);
+
+  function setBasemapNotice(message) {
+    if (tileMessage.textContent === message) return;
+    const returnFocus = !message && document.activeElement === tileRetry;
+    tileStatus.hidden = !message;
+    tileMessage.textContent = message;
+    if (returnFocus) {
+      const details = mapElement.querySelector('.leaflet-popup-content[role="region"]');
+      (details || mapElement).focus({preventScroll:true});
+    }
+    if (!window.ResizeObserver) window.requestAnimationFrame(() => map.invalidateSize({pan:false}));
+  }
+
+  // Leaflet fires "load" even when some tiles fail. Track failures until those
+  // tiles are replaced or pruned, and ignore callbacks from a previous layer.
+  basemaps.forEach(function (id) {
+    const layer = layers[id];
+    const failedTiles = new Set();
+    let pendingFrame;
+    function updateNotice() {
+      pendingFrame = null;
+      if (!map.hasLayer(layer)) return;
+      // Leaflet buffers tiles outside the view. Include the space the row
+      // would release, or an error at the bottom edge can make the row flicker.
+      const view = stage.getBoundingClientRect();
+      for (const tile of failedTiles) {
+        const rect = tile.getBoundingClientRect();
+        if (rect.right > view.left && rect.left < view.right &&
+            rect.bottom > view.top && rect.top < view.bottom) {
+          setBasemapNotice('Basemap incomplete. Data layers still work.');
+          return;
+        }
       }
+      if (!layer.isLoading()) setBasemapNotice('');
+    }
+    function scheduleNotice() {
+      if (!pendingFrame && map.hasLayer(layer)) pendingFrame = window.requestAnimationFrame(updateNotice);
+    }
+    layer.on('tileerror', function (event) {
+      if (!map.hasLayer(layer) || !layer.getContainer()?.contains(event.tile)) return;
+      failedTiles.add(event.tile);
+      scheduleNotice();
+    });
+    layer.on('tileunload tileabort tileload', function (event) {
+      if (failedTiles.delete(event.tile)) scheduleNotice();
+    });
+    layer.on('load', scheduleNotice);
+    map.on('moveend resize', function () {
+      if (failedTiles.size) scheduleNotice();
+    });
+    layer.on('remove', function () {
+      failedTiles.clear();
+      setBasemapNotice('');
     });
   });
-
-  stage.appendChild(map.getContainer());
+  tileRetry.addEventListener('click', function () {
+    const id = basemaps.find(key => map.hasLayer(layers[key]));
+    if (!id) return;
+    setBasemapNotice('Retrying basemap. Data layers still work.');
+    layers[id].redraw();
+  });
 
   function sidebarIsOpen() { return !app.classList.contains('wui-sidebar-closed'); }
   function setSidebar(open, returnFocus) {
@@ -1139,7 +1191,6 @@ var deferredLayers = {
   });
   // Leaflet owns the transform and chooses a side from the feature's anchor.
   // Apply a separate translation only when the preview would be cut off.
-  const mapElement = map.getContainer();
   function fitPreview(el) {
     if (!el.getClientRects().length) return;
     const bounds = mapElement.getBoundingClientRect();
@@ -1151,7 +1202,7 @@ var deferredLayers = {
     mapElement.querySelectorAll('.leaflet-top.leaflet-left .leaflet-control').forEach(control => {
       left = Math.max(left, control.getBoundingClientRect().right + gap);
     });
-    stage.querySelectorAll('.leaflet-bottom .leaflet-control, #wui-basemap-status:not([hidden])').forEach(control => {
+    mapElement.querySelectorAll('.leaflet-bottom .leaflet-control').forEach(control => {
       if (control.getClientRects().length) bottom = Math.min(bottom, control.getBoundingClientRect().top - gap);
     });
 
@@ -1189,7 +1240,6 @@ var deferredLayers = {
       .forEach(fitPreview);
   }
   map.on('resize moveend', function () { window.requestAnimationFrame(refitPreviews); });
-  if (window.ResizeObserver) new ResizeObserver(refitPreviews).observe(tileStatus);
 
   // Responsive popup layout v2: preserve an open feature across layout changes.
   var activePopup = null;
@@ -1198,11 +1248,13 @@ var deferredLayers = {
     if (!activePopup || !map.hasLayer(activePopup)) { return; }
     var size = map.getSize();
     // Reserve space for content margins, the pointer, map controls, and attribution.
-    var width = Math.max(96, Math.min(350, size.x - 112));
+    const controls = mapElement.querySelector('.leaflet-top.leaflet-left');
+    const left = Math.max(56, controls.offsetWidth + 4);
+    var width = Math.max(96, Math.min(350, size.x - left - 56));
     activePopup.options.minWidth = Math.min(300, width);
     activePopup.options.maxWidth = width;
-    activePopup.options.maxHeight = Math.max(56, Math.min(450, size.y - 96));
-    activePopup.options.autoPanPaddingTopLeft = L.point(56, 12);
+    activePopup.options.maxHeight = Math.max(36, Math.min(450, size.y - 96));
+    activePopup.options.autoPanPaddingTopLeft = L.point(left, 12);
     activePopup.options.autoPanPaddingBottomRight = L.point(10, 32);
     var content = activePopup.getElement().querySelector('.leaflet-popup-content');
     if (content) {
@@ -1213,11 +1265,14 @@ var deferredLayers = {
     }
     // Re-measure content and let Leaflet pan the complete popup into the map.
     map.stop();
+    const scrollTop = content?.scrollTop;
+    const atEnd = scrollTop > 0 && content.scrollHeight - content.clientHeight - scrollTop <= 1;
     const popup = activePopup;
     const autoPan = popup.options.autoPan;
     popup.options.autoPan = true;
     popup.update();
     popup.options.autoPan = autoPan;
+    if (content) content.scrollTop = atEnd ? content.scrollHeight : scrollTop;
   }
   function schedulePopupLayout() {
     window.clearTimeout(popupLayoutTimer);
@@ -1243,7 +1298,10 @@ var deferredLayers = {
       map.closePopup(activePopup);
     }
   });
-  map.on('resize', schedulePopupLayout);
+  map.on('resize', function () {
+    window.clearTimeout(popupLayoutTimer);
+    fitActivePopup();
+  });
   window.addEventListener('resize', schedulePopupLayout);
   window.addEventListener('orientationchange', schedulePopupLayout);
   ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange']
@@ -1256,7 +1314,8 @@ var deferredLayers = {
     window.setTimeout(function () { if (mobile.matches) { setSidebar(false, true); } map.invalidateSize({pan:false}); }, 100);
   });
   if (window.ResizeObserver) {
-    new ResizeObserver(function () { map.invalidateSize({pan:false}); }).observe(stage);
+    // A status row can resize the map without changing its parent stage.
+    new ResizeObserver(function () { map.invalidateSize({pan:false}); }).observe(mapElement);
   }
   synchronizeSidebar();
   app.querySelectorAll('[data-layer-id]').forEach(function(input){input.disabled=false;});

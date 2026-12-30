@@ -417,12 +417,28 @@
   #wui-app .wui-footer { flex:none; padding:10px 16px; border-top:1px solid var(--wui-line);
     background:#EAF0F3; color:var(--wui-muted); font-size:10px; line-height:1.5; }
   #wui-app .wui-footer strong { color:var(--wui-ink); }
-  #wui-app .wui-map-stage { flex:1; position:relative; min-width:0; min-height:0; background:#E4EBE8; }
-  #wui-app .wui-map-stage > .folium-map { position:absolute !important; inset:0 !important;
-    width:100% !important; height:100% !important; margin:0 !important; }
-  /* On short screens, keep the picker alongside Zoom so it stays on the map. */
-  @media(max-height:500px) {
-    #wui-app .leaflet-top.leaflet-left .wui-map-view { position:absolute; top:0; left:100%; }
+  #wui-app .wui-map-stage { flex:1; position:relative; display:flex; flex-direction:column;
+    min-width:0; min-height:0; background:#E4EBE8; }
+  /* Keep the status row outside Leaflet's drawing area, inside the modal drawer's inert region. */
+  #wui-app .wui-map-stage > .folium-map {
+    flex:1; min-height:0; height:auto; margin:0; container:wui-map / size;
+  }
+  /* Fit the controls to the space left after navigation and notices. */
+  @container wui-map (min-height:270px) and (max-height:330px) {
+    #wui-app .leaflet-top .leaflet-control { margin-top:6px; }
+    #wui-app .leaflet-bottom.leaflet-left { left:60px; }
+    #wui-app .leaflet-control-scale { font-size:12px; margin-bottom:4px; }
+    #wui-app .leaflet-control-attribution { font-size:11px; }
+  }
+  @container wui-map (max-height:270px) {
+    #wui-app .leaflet-top.leaflet-left { display:grid; grid-template-columns:auto auto; align-items:start; }
+    #wui-app .leaflet-control-zoom { grid-row:span 2; }
+  }
+  @container wui-map (max-height:230px) {
+    #wui-app .leaflet-top.leaflet-left { grid-template-columns:repeat(3,auto); }
+  }
+  @container wui-map (max-height:170px) {
+    #wui-app .leaflet-top.leaflet-left, #wui-app .leaflet-control-zoom { display:flex; }
   }
   #wui-app .wui-map-view label {
     position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
@@ -507,7 +523,7 @@ nav.portfolio-phase-nav a:hover{background:#d1e4e2!important;text-decoration:und
 nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset:2px}
 @media(max-width:480px){nav.portfolio-phase-nav{gap:4px!important;padding:8px!important}nav.portfolio-phase-nav a,nav.portfolio-phase-nav span{padding:7px 9px!important;font-size:12px}}
 @media print{nav.portfolio-phase-nav{display:none!important}}
-</style><link rel="stylesheet" href="assets/performance.css?v=map-view-icon"/>
+</style><link rel="stylesheet" href="assets/performance.css?v=basemap-status"/>
 </head>
 <body>
     
@@ -760,10 +776,13 @@ nav.portfolio-phase-nav a:focus-visible{outline:3px solid #a24d00;outline-offset
           <option value="custom" disabled hidden>Custom view</option>
         </select>
       </div>
-      <div id="wui-basemap-status" role="status" hidden></div>
+      <div id="wui-basemap-status" hidden>
+        <span role="status" aria-atomic="true"></span>
+        <button type="button">Retry basemap</button>
+      </div>
     </main>
   </div>
 </div>
 </body>
-<script defer src="assets/app.js?v=bounded-tooltips"></script>
+<script defer src="assets/app.js?v=basemap-status"></script>
 </html>
