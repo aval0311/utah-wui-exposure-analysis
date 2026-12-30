@@ -1,5 +1,7 @@
 # Utah Wildfire Exposure Analysis
 
+[![WUI validation on main](https://github.com/aval0311/utah-wui-exposure-analysis/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aval0311/utah-wui-exposure-analysis/actions/workflows/ci.yml?query=branch%3Amain)
+
 **[Explore the interactive map](https://aval0311.github.io/utah-wui-exposure-analysis/)** · [Read the analysis notebook](notebooks/utah_wui_exposure_analysis.ipynb) · [See the forecasting results](https://aval0311.github.io/utah-wui-exposure-analysis/forecasting/)
 
 I built a Python pipeline to estimate wildfire exposure across three Utah counties. An estimated **19,192 residents and 6,933 housing units** fall within the mapped high-risk wildland–urban interface (WUI), where development meets or mixes with wildland vegetation.
