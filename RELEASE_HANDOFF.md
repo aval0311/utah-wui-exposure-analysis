@@ -195,6 +195,10 @@ node scripts/verify_dashboard_browser.cjs --site ../wui-review/docs
   when a polygon extends over an outline but each part's interior sample falls
   within the stated county or counties. Review shared locations against source
   records before changing counts. This check does not recompute distances.
+  The [GitHub Actions workflow](.github/workflows/ci.yml) requires at least
+  four geography tests with no skips, then checks the layers in `docs/`.
+  Its [pinned wheels](.github/requirements-geography.txt) target Python 3.12
+  on Linux x86-64. Use the project environment for local verification.
 - The browser check uses Node.js and Playwright. To match CI, use Node.js
   24.24.0 and run the following setup once from the repository root before
   running the browser command above. Repeat after a lockfile change.
