@@ -47,32 +47,42 @@ jobs:
           import os
           import sys
           import unittest
-          from pathlib import Path
+          from collections import Counter
 
           # README follows the checkout policy. The dashboard must retain its Git bytes.
           for path, ending in [("README.md", os.linesep), ("docs/index.html", "\n")]:
               with open(path, encoding="utf-8") as source:
                   source.read()
+                  print(f"{path} line endings: {source.newlines!r}")
                   if source.newlines != ending:
                       sys.exit(f"Unexpected line endings in {path}. Expected {ending!r}, found {source.newlines!r}.")
 
-          # unittest discovery can exit successfully even if no tests match.
-          suites = [
-              ("PUBLICATION_PATTERN", 63, {
-                  "test_publication", "test_dashboard_publication", "test_ml_publication",
-              }),
-              ("SERIAL_PATTERN", 5, {"test_serial_equivalence"}),
-          ]
-          for key, minimum, required in suites:
+          # Count discovered cases by module so additions cannot hide a missing suite.
+          def modules(suite):
+              for test in suite:
+                  if isinstance(test, unittest.TestSuite):
+                      yield from modules(test)
+                  else:
+                      yield type(test).__module__
+
+          minimums = {
+              "PUBLICATION_PATTERN": {
+                  "test_publication": 42,
+                  "test_dashboard_publication": 7,
+                  "test_ml_publication": 14,
+              },
+              "SERIAL_PATTERN": {"test_serial_equivalence": 5},
+          }
+          for key, expected in minimums.items():
               loader = unittest.TestLoader()
-              tests = loader.discover("tests", pattern=os.environ[key])
-              count = tests.countTestCases()
-              missing = required.difference(sys.modules)
-              print(f"{key} discovered {count} tests")
+              suite = loader.discover("tests", pattern=os.environ[key])
               if loader.errors:
                   sys.exit("\n".join(loader.errors))
-              if missing or count < minimum:
-                  sys.exit(f"Expected at least {minimum} tests. Missing modules {sorted(missing)}.")
+              counts = Counter(modules(suite))
+              for module, minimum in expected.items():
+                  print(f"{module} discovered {counts[module]} tests")
+                  if counts[module] < minimum:
+                      sys.exit(f"{module} needs at least {minimum} tests. Check {key} and test discovery.")
 
       - name: Test publication safeguards
         run: python -B -m unittest discover -s tests -p "${{ env.PUBLICATION_PATTERN }}" -v
